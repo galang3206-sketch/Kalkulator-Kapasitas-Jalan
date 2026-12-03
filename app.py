@@ -6,6 +6,7 @@ Berkas pendukung:
   kapasitas.py  data tabel dan rumus      analisis.py  skenario, proyeksi, jam puncak, daftar ruas
   tampilan.py   grafik dan laporan PDF    ui.py        gaya dan kartu HTML
   lanjutan.py   cadangan kapasitas, sensitivitas, peta panas, rekomendasi
+  rute.py       rute GPX/CSV, arah, elevasi, kelandaian, DJ per segmen
 """
 import io
 import json
@@ -47,6 +48,7 @@ from kapasitas import (
     kelas_hambatan_samping,
 )
 from lanjutan import PRIORITAS, cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
+from rute import EMP_TAMBAH_BAWAAN, analisis_rute, bandingkan_arah, baca_rute, contoh_rute, ringkas_rute, segmentasi, siapkan_rute
 from tampilan import (
     buat_grafik,
     fmt_id,
@@ -55,6 +57,8 @@ from tampilan import (
     grafik_jam_puncak,
     grafik_perbandingan,
     grafik_peta_panas,
+    grafik_peta_rute,
+    grafik_profil_rute,
     grafik_proyeksi,
     grafik_sensitivitas,
     grafik_skenario,
@@ -276,9 +280,10 @@ st.markdown(ui.hero("Kalkulator Kapasitas Jalan Perkotaan",
                     ["Acuan PKJI", "Mata Kuliah Aplikasi Komputer", IDENTITAS]), unsafe_allow_html=True)
 ringkas = st.empty()  # bilah ringkasan ruas aktif, diisi setelah perhitungan di tab Kalkulator
 
-(tab_hitung, tab_skenario, tab_proyeksi, tab_lanjut, tab_banding,
+(tab_hitung, tab_skenario, tab_proyeksi, tab_lanjut, tab_rute, tab_banding,
  tab_survei, tab_batch, tab_teori) = st.tabs([
-    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🔬 Analisis lanjutan", "🗂️ Perbandingan ruas",
+    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🔬 Analisis lanjutan", "🧭 Rute & elevasi",
+    "🗂️ Perbandingan ruas",
     "⏱️ Jam puncak", "📑 Banyak ruas", "📘 Teori",
 ])
 
@@ -588,7 +593,146 @@ with tab_lanjut:
                            file_name="analisis_lanjutan.xlsx", mime=MIME_XLSX, key="dl_lanjut")
 
 # ============================================================
-# TAB 5 - Perbandingan ruas
+# TAB 5 - Rute, arah, dan elevasi
+# ============================================================
+with tab_rute:
+    if "hasil" not in st.session_state:
+        belum_hitung()
+    else:
+        param = st.session_state["hasil"]["param"]
+        nama = st.session_state["hasil"]["nama"]
+        seksi(f"Rute, arah, dan elevasi · {nama}")
+        st.write("Bagaimana tanjakan, turunan, dan arah arus dominan memengaruhi derajat kejenuhan sepanjang rute? "
+                 "Data rute dibagi menjadi segmen, lalu tiap segmen dihitung dengan data jalan dari tab Kalkulator.")
+
+        with st.container(border=True):
+            seksi("Data rute", 1)
+            sumber = st.radio("Sumber data rute", ["Rute contoh", "Unggah GPX / CSV", "Isi manual"], horizontal=True,
+                              key="rt_sumber")
+            rute, pesan = None, None
+            if sumber == "Rute contoh":
+                rute = siapkan_rute(contoh_rute())
+                st.caption("Rute buatan untuk mencoba fitur ini. Bukan jalan nyata.")
+            elif sumber == "Unggah GPX / CSV":
+                st.caption("GPX: titik trkpt atau rtept dengan elevasi. CSV: kolom lat, lon, elevasi; atau jarak (meter dari A), elevasi.")
+                berkas_r = st.file_uploader("File rute", type=["gpx", "csv"], key="rt_berkas")
+                if berkas_r is None:
+                    pesan = "Unggah file GPX atau CSV untuk mulai."
+                else:
+                    try:
+                        rute = baca_rute(berkas_r.name, berkas_r.getvalue())
+                    except ValueError as e:
+                        pesan = str(e)
+            else:
+                st.caption("Isi jarak dari titik A dan elevasi di tiap titik. Tambah baris dengan tombol + di bawah tabel.")
+                tabel_m = st.data_editor(
+                    pd.DataFrame({"jarak": [0.0, 250.0, 500.0, 750.0, 1000.0, 1250.0, 1500.0],
+                                  "elevasi": [100.0, 104.0, 112.0, 121.0, 125.0, 123.0, 118.0]}),
+                    num_rows="dynamic", hide_index=True, key="rt_manual",
+                    column_config={"jarak": st.column_config.NumberColumn("Jarak dari A (m)", min_value=0.0),
+                                   "elevasi": st.column_config.NumberColumn("Elevasi (m)")})
+                try:
+                    rute = siapkan_rute(tabel_m)
+                except ValueError as e:
+                    pesan = str(e)
+            if pesan:
+                st.info(pesan)
+
+        if rute is not None:
+            with st.container(border=True):
+                seksi("Pengaturan analisis", 2)
+                p1, p2, p3 = st.columns(3)
+                with p1:
+                    interval = st.select_slider("Panjang segmen (m)", [25, 50, 100, 200, 500], value=100, key="rt_interval")
+                with p2:
+                    jendela = st.slider("Penghalusan elevasi (titik)", 1, 9, 3, 2, key="rt_jendela",
+                                        help="Rata-rata bergerak. Elevasi GPS berderau, jadi 1 = tanpa penghalusan.")
+                with p3:
+                    searah = st.radio("Arah arus dominan", ["A → B", "B → A"], key="rt_arah",
+                                      help=f"Arah dengan arus terbesar ({fmt_id(param['split'], 0)}% dari volume).") == "A → B"
+                with st.expander("Pengaruh tanjakan pada kendaraan berat (asumsi yang bisa diubah)"):
+                    st.caption("PKJI jalan perkotaan tidak memuat faktor kelandaian. Nilai di bawah adalah asumsi awal, "
+                               "bukan angka PKJI: tambahan emp KB pada arah yang menanjak. Sesuaikan dengan acuan Anda.")
+                    e1, e2, e3 = st.columns(3)
+                    with e1:
+                        t_landai = st.number_input("Landai (3 - 6%)", 0.0, 3.0, EMP_TAMBAH_BAWAAN["Landai"], 0.05, key="rt_e_landai")
+                    with e2:
+                        t_sedang = st.number_input("Sedang (6 - 9%)", 0.0, 3.0, EMP_TAMBAH_BAWAAN["Sedang"], 0.05, key="rt_e_sedang")
+                    with e3:
+                        t_curam = st.number_input("Curam (≥ 9%)", 0.0, 3.0, EMP_TAMBAH_BAWAAN["Curam"], 0.05, key="rt_e_curam")
+                emp_t = {"Landai": t_landai, "Sedang": t_sedang, "Curam": t_curam}
+
+            try:
+                seg = segmentasi(rute, interval, jendela)
+                hasil_r = analisis_rute(param, seg, searah, emp_t)
+            except ValueError as e:
+                st.error(f"Rute tidak bisa dianalisis: {e}")
+            else:
+                rg = ringkas_rute(hasil_r)
+                seksi("Ringkasan rute", 3)
+                kol_k, kol_c = st.columns([3, 2], gap="large")
+                with kol_k:
+                    kartu(("Panjang rute", fmt_id(rg["panjang"] / 1000, 2), "km", ui.BIRU),
+                          ("Beda tinggi", fmt_id(rg["beda_tinggi"], 0), "m", ui.ORANYE,
+                           f"{fmt_id(rg['z_min'], 0)} - {fmt_id(rg['z_maks'], 0)} m"),
+                          ("Tanjakan A → B", fmt_id(rg["naik_total"], 0), "m", "#52514e",
+                           f"turunan {fmt_id(rg['turun_total'], 0)} m"),
+                          ("Kelandaian maks", fmt_id(max(rg["g_maks_naik"], -rg["g_maks_turun"]), 1), "%",
+                           ui.MERAH if max(rg["g_maks_naik"], -rg["g_maks_turun"]) >= 9 else ui.BIRU,
+                           f"rata-rata {fmt_id(rg['g_rata_abs'], 1)}%"))
+                with kol_c:
+                    if rg["arah_ab"] is not None:
+                        st.markdown(ui.kompas(rg["arah_ab"], rg["nama_ab"], rg["arah_ba"], rg["nama_ba"]), unsafe_allow_html=True)
+                        if rg["kelokan"] is not None and rg["kelokan"] > 1.05:
+                            st.caption(f"Rute berkelok: panjang jalur {fmt_id(rg['kelokan'], 2)}× jarak lurus A-B.")
+                    else:
+                        st.caption("Arah mata angin tersedia bila data memuat koordinat (lat, lon).")
+
+                kartu(("DJ maksimum", fmt_id(rg["dj_maks"], 3), "", ui.MERAH if rg["dj_maks"] > BATAS_DJ else ui.HIJAU,
+                       f"km {fmt_id(rg['kritis_dari'], 2)} - {fmt_id(rg['kritis_sampai'], 2)}"),
+                      ("Panjang tidak memenuhi", fmt_id(rg["tidak_m"], 0), "m",
+                       ui.MERAH if rg["tidak_m"] > 0 else ui.HIJAU, f"{fmt_id(rg['tidak_persen'], 0)}% dari rute"))
+                if rg["tidak_m"] == 0:
+                    st.success("Seluruh segmen memenuhi (DJ ≤ 0,85) pada pengaturan ini.")
+                else:
+                    st.warning(f"{fmt_id(rg['tidak_persen'], 0)}% panjang rute melewati DJ 0,85. Segmen paling kritis "
+                               f"berada di km {fmt_id(rg['kritis_dari'], 2)} - {fmt_id(rg['kritis_sampai'], 2)}.")
+
+                seksi("Profil elevasi dan DJ per segmen", 4)
+                with st.container(border=True):
+                    tampilkan_grafik(grafik_profil_rute(hasil_r))
+                fig_peta = grafik_peta_rute(hasil_r, searah)
+                if fig_peta is not None:
+                    seksi("Denah jalur", 5)
+                    with st.container(border=True):
+                        tampilkan_grafik(fig_peta)
+
+                seksi("Pengaruh arah arus dominan", 6)
+                banding_a = bandingkan_arah(param, seg, emp_t)
+                st.dataframe(format_df(banding_a, {"DJ maks": 3, "DJ rata-rata": 3, "Tidak memenuhi (m)": 0,
+                                                   "Tidak memenuhi (%)": 0}), hide_index=True)
+                if param["split"] <= 50.0 or param["kb"] == 0:
+                    st.caption("Arus dua arah sama besar (atau tanpa KB), jadi pilihan arah dominan tidak berpengaruh.")
+                else:
+                    lebih = banding_a.sort_values("DJ maks").iloc[0]["Arah dominan"]
+                    st.caption(f"Pada data ini, arus dominan **{lebih}** memberi DJ maksimum lebih rendah, karena KB "
+                               "arah dominan lebih sedikit berada di tanjakan.")
+
+                with st.expander("Tabel segmen"):
+                    tampil = hasil_r.drop(columns=["lat0", "lon0", "lat1", "lon1"])
+                    st.dataframe(styler_status(format_df(tampil, {
+                        "Dari (km)": 2, "Sampai (km)": 2, "Panjang (m)": 0, "Elevasi awal (m)": 1, "Elevasi akhir (m)": 1,
+                        "Kelandaian (%)": 1, "Arah (°)": 0, "KB di tanjakan (kend/jam)": 0, "Q (smp/jam)": 0,
+                        "C (smp/jam)": 0, "DJ": 3})), hide_index=True)
+                st.download_button("⬇ Tabel segmen (Excel)",
+                                   data=excel_bytes(Segmen=hasil_r.drop(columns=["lat0", "lon0", "lat1", "lon1"]),
+                                                    Arah=banding_a),
+                                   file_name="analisis_rute.xlsx", mime=MIME_XLSX, key="dl_rute")
+                st.caption("Kapasitas C tidak dikoreksi untuk tanjakan; hanya arus ekivalen KB yang ditambah pada arah menanjak. "
+                           "Hasil bersifat indikatif.")
+
+# ============================================================
+# TAB 6 - Perbandingan ruas
 # ============================================================
 with tab_banding:
     seksi("Perbandingan beberapa ruas")
@@ -648,7 +792,7 @@ with tab_banding:
                     st.button("Gabungkan ke daftar", on_click=gabung_impor, args=(baris_impor,), key="btn_gabung")
 
 # ============================================================
-# TAB 6 - Jam puncak
+# TAB 7 - Jam puncak
 # ============================================================
 with tab_survei:
     seksi("Jam puncak dan PHF dari data survei")
@@ -695,7 +839,7 @@ with tab_survei:
                 st.dataframe(format_df(res["tabel"], {"KR": 0, "KB": 0, "SM": 0, "Total": 0}), hide_index=True)
 
 # ============================================================
-# TAB 7 - Banyak ruas sekaligus
+# TAB 8 - Banyak ruas sekaligus
 # ============================================================
 with tab_batch:
     seksi("Hitung banyak ruas sekaligus")
@@ -746,7 +890,7 @@ with tab_batch:
                           key="btn_tambah_batch")
 
 # ============================================================
-# TAB 8 - Teori
+# TAB 9 - Teori
 # ============================================================
 with tab_teori:
     seksi("Kapasitas jalan perkotaan")
@@ -773,12 +917,15 @@ with tab_teori:
 
     st.write("Arus maksimum agar jalan masih memenuhi, dan cadangan kapasitasnya:")
     st.latex(r"Q_{maks} = 0{,}85 \times C \qquad \Delta Q = Q_{maks} - Q")
+    st.write("Kelandaian segmen rute, dan arus ekivalen dengan tambahan emp KB pada arah menanjak (asumsi):")
+    st.latex(r"g = \dfrac{\Delta z}{L} \times 100\% \qquad Q_{seg} = Q + KB_{tanjak} \times \Delta emp(g)")
     seksi("Tingkat pelayanan (LOS)")
     st.markdown(ui.legenda_los(DESKRIPSI_LOS), unsafe_allow_html=True)
 
     seksi("Cakupan dan keterbatasan")
     st.markdown(
         "- Mencakup jalan perkotaan tipe 2/2 TT, 4/2 TT, dan 4/2 T.\n"
+        "- Tambahan emp KB pada tanjakan (tab Rute & elevasi) adalah asumsi pengguna, bukan nilai PKJI jalan perkotaan.\n"
         "- Jalan luar kota, jalan bebas hambatan, 6/2 T, dan jalan satu arah belum tercakup.\n"
         "- Nilai tabel pada `kapasitas.py` (C₀, faktor, emp, batas LOS) perlu dicocokkan dengan edisi PKJI yang dipakai.\n"
         "- Skenario dan proyeksi bersifat indikatif: volume dianggap tumbuh geometrik dan kapasitas tetap.\n"
