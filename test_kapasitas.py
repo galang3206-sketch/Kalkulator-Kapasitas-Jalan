@@ -232,6 +232,16 @@ def test_komponen_ui_lanjutan():
     assert "MEMENUHI" in ui.panel_status(0.5, "C") and "LOS B" in ui.cincin(0.3, "B")
 
 
+def test_gauge_dan_komponen_sidebar():
+    h = hitung_kapasitas(**KASUS)
+    for html in (ui.gauge_dj(0.5, "C"), ui.gauge_dj(2.0, "F"), ui.brand("A", "b"), ui.footer("x", ["a"]),
+                 ui.ringkasan_bar("Jl. A", "2/2 TT", h)):
+        assert "\n" not in html
+    assert "rotate(-90.00deg)" in ui.gauge_dj(0.0, "A")   # jarum di ujung kiri
+    assert "rotate(90.00deg)" in ui.gauge_dj(5.0, "F")    # jarum dibatasi di ujung kanan
+    assert "<script" not in ui.brand("<script>x</script>", "y")
+
+
 def test_grafik_lanjutan_dan_pdf():
     import matplotlib.pyplot as plt
     from tampilan import grafik_peta_panas, grafik_sensitivitas, laporan_pdf
