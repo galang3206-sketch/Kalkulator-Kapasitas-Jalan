@@ -235,6 +235,23 @@ section[data-testid="stSidebar"]{background:linear-gradient(180deg,#eef4fc 0,#ff
 .stDownloadButton,.stButton,[data-testid="stFileUploader"]{display:none!important}
 .kj-card,.kj-meter,.kj-fak,.kj-gauge,.kj-note,.kj-rek{break-inside:avoid;box-shadow:none}.kj-road::after{display:none}}
 @media (max-width:640px){.kj-gauge{width:auto}.kj-gauge .gw{transform:scale(.9);transform-origin:top center;margin-bottom:-10px}}
+
+/* ---- kompas arah ---- */
+.kj-kompas{display:flex;align-items:center;gap:16px;background:#fff;border:1px solid #e1e0d9;border-radius:14px;padding:12px 16px;
+ margin:6px 0 14px 0;color:#0b0b0b;box-shadow:0 1px 3px rgba(15,61,122,.06);animation:kj-naik .45s ease both}
+.kj-kompas .cp{position:relative;flex:none;width:104px;height:104px;border-radius:50%;border:3px solid #cfd7e3;background:#f8fafd}
+.kj-kompas .cp i{position:absolute;font-style:normal;font-size:.72rem;font-weight:700;color:#52514e}
+.kj-kompas .cp i.n{left:50%;top:3px;transform:translateX(-50%);color:#d03b3b}
+.kj-kompas .cp i.s{left:50%;bottom:3px;transform:translateX(-50%)}
+.kj-kompas .cp i.t{right:6px;top:50%;transform:translateY(-50%)}
+.kj-kompas .cp i.b{left:6px;top:50%;transform:translateY(-50%)}
+.kj-kompas .jr{position:absolute;left:calc(50% - 6px);top:calc(50% - 36px);width:12px;height:72px;
+ background:linear-gradient(to bottom,#d03b3b 0 50%,#8a8984 50% 100%);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);
+ animation:kj-putar 1s cubic-bezier(.2,.8,.2,1) both}
+.kj-kompas .hb{position:absolute;left:calc(50% - 4px);top:calc(50% - 4px);width:8px;height:8px;border-radius:50%;background:#0b0b0b}
+.kj-kompas .kt{line-height:1.35;font-size:.84rem;color:#52514e}
+.kj-kompas .kt b{display:block;font-size:1.15rem;color:#0b0b0b}
+@keyframes kj-putar{from{transform:rotate(0deg)}}
 </style>""")
 
 
@@ -343,6 +360,14 @@ def brand(judul, sub):
     """Kepala sidebar: logo kecil, judul, dan subjudul."""
     return (f'<div class="kj-brand"><div class="lg">🛣️</div><div><b>{escape(judul)}</b>'
             f'<span>{escape(sub)}</span></div></div>')
+
+
+def kompas(derajat_ab, nama_ab, derajat_ba, nama_ba):
+    """Kompas CSS: jarum menunjuk arah lurus A -> B; teks memuat arah A -> B dan B -> A."""
+    return _satu_baris(f"""
+<div class="kj-kompas"><div class="cp"><i class="n">U</i><i class="t">T</i><i class="s">S</i><i class="b">B</i>
+<div class="jr" style="transform:rotate({derajat_ab % 360:.1f}deg)"></div><div class="hb"></div></div>
+<div class="kt"><b>{escape(str(nama_ab))}</b>A → B · {_id(derajat_ab)}°<br>B → A · {_id(derajat_ba)}° {escape(str(nama_ba))}</div></div>""")
 
 
 def rekomendasi(daftar_kalimat, judul="🧭 Rekomendasi"):
