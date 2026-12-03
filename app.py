@@ -63,7 +63,7 @@ from tampilan import (
 )
 
 # ---- Identitas bawaan (bisa juga diubah dari kolom di sidebar) ----
-IDENTITAS_BAWAAN = "Dwi Galang Ardianto | 2420503072 | Program Studi Teknik Sipil"
+IDENTITAS_BAWAAN = "Nama Anda | NIM | Program Studi Teknik Sipil"
 
 st.set_page_config(page_title="Kalkulator Kapasitas Jalan", page_icon="🛣️", layout="wide",
                    initial_sidebar_state="expanded")
@@ -250,7 +250,7 @@ def belum_hitung():
 # Sidebar
 # ------------------------------------------------------------
 with st.sidebar:
-    st.markdown("### 🛣️ Kapasitas Jalan")
+    st.markdown(ui.brand("Kapasitas Jalan", "Acuan PKJI · jalan perkotaan"), unsafe_allow_html=True)
     st.text_input("Identitas untuk laporan", key="identitas",
                   help="Nama, NIM, dan program studi. Tampil di header dan laporan PDF.")
     seksi("Contoh kasus")
@@ -786,5 +786,5 @@ with tab_teori:
     )
     st.caption("Sumber: Pedoman Kapasitas Jalan Indonesia (PKJI), Kementerian Pekerjaan Umum.")
 
-st.markdown(ui.footer("Kalkulator Kapasitas Jalan Perkotaan · Acuan PKJI · Untuk pembelajaran, bukan pengganti "
-                      "analisis perencanaan resmi."), unsafe_allow_html=True)
+st.markdown(ui.footer("Kalkulator Kapasitas Jalan Perkotaan · Untuk pembelajaran, bukan pengganti analisis perencanaan resmi.",
+                      ["PKJI", "DJ ≤ 0,85", IDENTITAS]), unsafe_allow_html=True)
