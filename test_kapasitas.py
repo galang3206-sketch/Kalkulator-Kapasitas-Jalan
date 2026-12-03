@@ -25,6 +25,7 @@ from analisis import (
     ubah_skenario,
 )
 from kapasitas import UKURAN_KOTA_OPSI, hitung_batch, hitung_kapasitas
+from lanjutan import cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
 
 KASUS = dict(tipe="2/2 TT", lebar_total=7, split=50, jenis_hs="bahu", kelas_hs="Sedang",
              lebar_hs=1.0, ukuran_kota_juta=2.0, kr=600, kb=80, sm=1200)
@@ -157,6 +158,97 @@ def test_html_komponen_satu_baris_dan_berisi_angka():
         assert "\n" not in html  # satu baris agar Markdown tidak menganggapnya blok kode
     assert "0,373" in ui.kartu_hasil(h)
     assert "MEMENUHI" in ui.lencana_status(0.5) and "TIDAK MEMENUHI" in ui.lencana_status(1.2)
+
+
+def test_komponen_ui_baru_satu_baris():
+    h = hitung_kapasitas(**KASUS)
+    for html in (ui.ringkasan_bar("Jl. A", "2/2 TT", h), ui.panduan([("a", "b")]), ui.kosong("x", "j", "t"),
+                 ui.legenda_los(), ui.grid_kartu([("L", "1", "m", ui.BIRU, "sub")]), ui.judul_seksi("T", 2)):
+        assert "\n" not in html
+    assert "Jl. A" in ui.ringkasan_bar("Jl. A", "2/2 TT", h)
+    assert "<script" not in ui.kartu("<script>x</script>", "1")  # teks pengguna di-escape
+
+
+def test_legenda_los_sama_dengan_perhitungan():
+    from kapasitas import tingkat_pelayanan
+    for huruf, atas, *_ in ui.SEGMEN_LOS[:-1]:
+        assert tingkat_pelayanan(atas) == huruf
+        assert tingkat_pelayanan(atas + 0.001) != huruf
+    assert tingkat_pelayanan(1.5) == "F"
+
+
+def test_tabel_status_berwarna():
+    from tampilan import styler_status
+    df = pd.DataFrame({"Ruas": ["a", "b"], "Status": ["Memenuhi", "Tidak memenuhi"]})
+    html = styler_status(df).to_html()
+    assert "#e9f6e9" in html and "#fbeaea" in html
+    assert styler_status(pd.DataFrame({"x": [1]})).equals(pd.DataFrame({"x": [1]}))  # tanpa kolom Status
+
+
+# ---------- analisis lanjutan ----------
+def test_cadangan_dan_volume_maksimum():
+    h = hitung_kapasitas(**KASUS)
+    c = cadangan(KASUS, h)
+    assert abs(c["q_maks"] - 0.85 * h["C"]) < 1e-9
+    pada_batas = {**KASUS, "kr": c["kr"], "kb": c["kb"], "sm": c["sm"]}
+    assert abs(hitung_kapasitas(**pada_batas)["DJ"] - 0.85) < 1e-9
+    assert cadangan({**KASUS, "kr": 0, "kb": 0, "sm": 0})["persen"] is None
+
+
+def test_sensitivitas():
+    df, dj0 = sensitivitas(KASUS)
+    assert abs(dj0 - hitung_kapasitas(**KASUS)["DJ"]) < 1e-12
+    assert {"Volume lalu lintas", "Lebar jalur", "Kelas hambatan samping"} <= set(df["Variabel"])
+    assert df["Ayunan"].is_monotonic_decreasing
+    v = df[df["Variabel"] == "Volume lalu lintas"].iloc[0]  # DJ berbanding lurus dengan volume
+    assert abs(v["DJ A"] - dj0 * 0.9) < 1e-9 and abs(v["DJ B"] - dj0 * 1.1) < 1e-9
+    hs = df[df["Variabel"] == "Kelas hambatan samping"].iloc[0]
+    assert hs["DJ A"] <= dj0 <= hs["DJ B"]  # kelas lebih tinggi -> DJ naik (urutan KELAS_HS benar)
+
+
+def test_peta_panas():
+    g = peta_panas(KASUS)
+    assert g.shape[0] == 7 and g.notna().all().all()
+    assert (g.diff().dropna() >= -1e-12).all().all()            # volume naik -> DJ naik
+    assert (g.diff(axis=1).dropna(axis=1) <= 1e-12).all().all()  # lebar naik -> DJ turun atau tetap
+
+
+def test_prioritas_dan_rekomendasi():
+    assert [kategori_prioritas(x) for x in (0.3, 0.8, 0.9, 1.1)] == ["Aman", "Pantau", "Perlu perbaikan", "Mendesak"]
+    h = hitung_kapasitas(**KASUS)
+    s, _ = sensitivitas(KASUS)
+    assert any("masih memenuhi" in k for k in rekomendasi(KASUS, h, s))
+    berat = {**KASUS, "kr": 1500, "kb": 200, "sm": 3000}
+    hb = hitung_kapasitas(**berat)
+    sb, _ = sensitivitas(berat)
+    assert any("melebihi" in k for k in rekomendasi(berat, hb, sb, lebar_minimum(berat)))
+
+
+def test_komponen_ui_lanjutan():
+    for html in (ui.cincin(0.5, "C"), ui.panel_status(0.5, "C"), ui.panel_status(1.2, "F"),
+                 ui.rekomendasi(["a"]), ui.ringkasan_prioritas({"Aman": 2})):
+        assert "\n" not in html
+    assert "<script" not in ui.rekomendasi(["<script>x</script>"])
+    assert "MEMENUHI" in ui.panel_status(0.5, "C") and "LOS B" in ui.cincin(0.3, "B")
+
+
+def test_grafik_lanjutan_dan_pdf():
+    import matplotlib.pyplot as plt
+    from tampilan import grafik_peta_panas, grafik_sensitivitas, laporan_pdf
+    h = hitung_kapasitas(**KASUS)
+    s, dj0 = sensitivitas(KASUS)
+    for fig in (grafik_sensitivitas(s, dj0), grafik_peta_panas(peta_panas(KASUS), KASUS, h)):
+        assert fig is not None
+        plt.close(fig)
+    pdf = laporan_pdf("Uji | 000", KASUS, h, "Jl. Uji")
+    assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") + pdf.count(b"/Type /Page ") >= 3
+
+
+def test_tabel_prioritas_berwarna():
+    from tampilan import styler_status
+    df = pd.DataFrame({"Status": ["Memenuhi", "Tidak memenuhi"], "Prioritas": ["Aman", "Mendesak"]})
+    html = styler_status(df).to_html()
+    assert "#fdf0e6" not in html and "#e9f6e9" in html and "#fbeaea" in html
 
 
 if __name__ == "__main__":
