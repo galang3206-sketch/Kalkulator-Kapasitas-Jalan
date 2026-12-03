@@ -27,6 +27,8 @@ from analisis import (
 from kapasitas import UKURAN_KOTA_OPSI, hitung_batch, hitung_kapasitas
 from rute import (analisis_rute, bandingkan_arah, baca_gpx, baca_rute, contoh_rute, jarak_haversine, kelas_landai,
                   nama_arah, ringkas_rute, segmentasi, siapkan_rute, sudut_arah)
+from faktor_lain import (dampak_per_faktor, faktor_baris, faktor_gabungan, faktor_ketinggian,
+                         matriks_cuaca_permukaan, rekomendasi_faktor, terapkan, toleransi)
 from lanjutan import cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
 
 KASUS = dict(tipe="2/2 TT", lebar_total=7, split=50, jenis_hs="bahu", kelas_hs="Sedang",
@@ -343,6 +345,84 @@ def test_kompas_dan_grafik_rute():
         plt.close(fig)
     tanpa = analisis_rute(KASUS, segmentasi(_lereng(4.0), 100), True)
     assert grafik_peta_rute(tanpa) is None
+
+
+# ---------- faktor lingkungan ----------
+def test_faktor_netral_sama_dengan_dasar():
+    df = faktor_baris({})
+    assert abs(faktor_gabungan(df) - 1.0) < 1e-12
+    r = terapkan(KASUS, 1.0)
+    assert abs(r["DJ1"] - r["DJ0"]) < 1e-12 and r["LOS0"] == r["LOS1"]
+
+
+def test_faktor_menurunkan_kapasitas():
+    df = faktor_baris({"Cuaca": "Hujan lebat"})
+    f = faktor_gabungan(df)
+    assert f < 1
+    r = terapkan(KASUS, f)
+    assert abs(r["C1"] - r["C0"] * f) < 1e-9 and abs(r["DJ1"] - r["DJ0"] / f) < 1e-9
+    ubah = faktor_baris({"Cuaca": "Hujan lebat"}, {"Cuaca": 0.9})
+    assert abs(faktor_gabungan(ubah) - 0.9) < 1e-12  # nilai buatan pengguna menimpa bawaan
+
+
+def test_faktor_ketinggian():
+    assert faktor_ketinggian(0) == 1.0 and faktor_ketinggian(1000) == 1.0
+    assert abs(faktor_ketinggian(2000, 0.5) - 0.95) < 1e-12
+    assert faktor_ketinggian(2000, 0.0) == 1.0
+
+
+def test_faktor_input_salah_ditolak():
+    for salah in (lambda: faktor_baris({"Cuaca": "Badai"}), lambda: faktor_baris({}, {"Cuaca": 0.0}),
+                  lambda: faktor_ketinggian(-5)):
+        try:
+            salah()
+        except ValueError:
+            continue
+        raise AssertionError("input salah tidak terdeteksi")
+
+
+def test_toleransi_dan_dampak():
+    tol = toleransi(KASUS)
+    pas = terapkan(KASUS, tol["f_min"])
+    assert abs(pas["DJ1"] - 0.85) < 1e-9
+    df = faktor_baris({"Cuaca": "Hujan lebat", "Permukaan jalan": "Rusak / berlubang"})
+    d = dampak_per_faktor(KASUS, df)
+    assert d.iloc[0]["Faktor"].startswith("Kondisi dasar") and d.iloc[-1]["Faktor"] == "Semua faktor"
+    assert abs(d.iloc[-1]["Pengali C"] - faktor_gabungan(df)) < 1e-12
+    assert (d["DJ"] >= d.iloc[0]["DJ"] - 1e-12).all()
+    assert rekomendasi_faktor(KASUS, terapkan(KASUS, faktor_gabungan(df)), tol)
+
+
+def test_matriks_cuaca_permukaan():
+    g = matriks_cuaca_permukaan(KASUS, faktor_baris({}))
+    assert g.shape == (3, 3) and g.notna().all().all()
+    assert (g.diff().dropna() >= 0).all().all() and (g.diff(axis=1).dropna(axis=1) >= 0).all().all()
+    assert abs(g.iloc[0, 0] - hitung_kapasitas(**KASUS)["DJ"]) < 1e-12
+
+
+def test_rute_dengan_faktor_c():
+    datar = segmentasi(_lereng(0.0), 100)
+    dasar = analisis_rute(KASUS, datar, True)
+    f = 0.8
+    kena = analisis_rute(KASUS, datar, True, None, f)
+    assert (abs(kena["DJ"] - dasar["DJ"] / f) < 1e-9).all() and abs(kena["C (smp/jam)"].iloc[0] - dasar["C (smp/jam)"].iloc[0] * f) < 1e-9
+    try:
+        analisis_rute(KASUS, datar, True, None, 0.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("faktor_c nol harus ditolak")
+    assert bandingkan_arah(KASUS, datar, None, f)["DJ maks"].min() > bandingkan_arah(KASUS, datar)["DJ maks"].min()
+
+
+def test_grafik_faktor():
+    import matplotlib.pyplot as plt
+    from tampilan import grafik_dampak_faktor, grafik_matriks_kondisi
+    df = faktor_baris({"Cuaca": "Hujan ringan"})
+    for fig in (grafik_dampak_faktor(dampak_per_faktor(KASUS, df)),
+                grafik_matriks_kondisi(matriks_cuaca_permukaan(KASUS, df))):
+        assert fig is not None
+        plt.close(fig)
 
 
 if __name__ == "__main__":
