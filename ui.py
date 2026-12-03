@@ -40,6 +40,7 @@ def _satu_baris(html):
 def css():
     return _satu_baris("""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 .block-container{padding-top:1.1rem;padding-bottom:2.5rem;max-width:1280px}
 header[data-testid="stHeader"]{background:transparent}
 section[data-testid="stSidebar"]{background:#fff;border-right:1px solid #e1e0d9}
@@ -183,6 +184,57 @@ section[data-testid="stSidebar"] .stButton>button{width:100%;justify-content:fle
 .kj-bar .it{padding-right:10px;border-right:none}.kj-pill{margin-left:0}
 .kj-fak .r{grid-template-columns:1fr 56px;grid-template-areas:"n v" "b b";row-gap:4px;padding:6px 0}
 .kj-fak .r .n{grid-area:n}.kj-fak .r .bar{grid-area:b}.kj-fak .r b{grid-area:v}}
+
+/* ---- v2: font, gerak, gauge, sidebar, cetak ---- */
+.stApp{font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+:focus-visible{outline:2px solid #2a78d6;outline-offset:2px}
+.stButton>button:active,.stDownloadButton>button:active{transform:scale(.98)}
+section[data-testid="stSidebar"]{background:linear-gradient(180deg,#eef4fc 0,#fff 260px)}
+.kj-brand{display:flex;align-items:center;gap:12px;margin:2px 0 14px 0}
+.kj-brand .lg{flex:none;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;
+ background:linear-gradient(135deg,#0b2f63,#2a78d6);box-shadow:0 4px 12px rgba(15,61,122,.3)}
+.kj-brand b{display:block;font-size:1.02rem;color:#0b2f63;line-height:1.2}
+.kj-brand span{font-size:.74rem;color:#52514e}
+.kj-hero{box-shadow:0 14px 34px rgba(15,61,122,.26)}
+.kj-hero::after{content:"";position:absolute;right:-70px;top:-80px;width:280px;height:280px;border-radius:50%;
+ border:42px solid rgba(255,255,255,.07);pointer-events:none}
+.kj-road{overflow:hidden}
+.kj-road i{background:linear-gradient(90deg,#f6c445 0 26px,transparent 26px 52px) 0 0/52px 3px repeat-x;animation:kj-jalan 1.1s linear infinite}
+.kj-road::after{content:"🚗";position:absolute;top:-3px;left:-40px;font-size:15px;transform:scaleX(-1);animation:kj-mobil 11s linear infinite}
+.kj-sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,#cfd7e3,transparent)}
+.kj-card{animation:kj-naik .45s ease both}
+.kj-grid .kj-card:nth-child(2){animation-delay:.06s}.kj-grid .kj-card:nth-child(3){animation-delay:.12s}
+.kj-grid .kj-card:nth-child(4){animation-delay:.18s}
+.kj-meter,.kj-fak,.kj-note,.kj-rek,.kj-badge,.kj-gauge{animation:kj-naik .45s ease both}
+.kj-mark{animation:kj-geser .8s cubic-bezier(.2,.8,.2,1) both}
+.kj-fak .bar i{animation:kj-tumbuh .8s cubic-bezier(.2,.8,.2,1) both;transform-origin:left}
+.kj-bar .mini{margin-top:4px;height:4px;width:100%;min-width:64px;background:#e6e5df;border-radius:3px;overflow:hidden}
+.kj-bar .mini i{display:block;height:100%;border-radius:3px}
+.kj-gauge{flex:none;background:#fff;border:1px solid #e1e0d9;border-radius:14px;padding:12px 16px 10px 16px;color:#0b0b0b;
+ box-shadow:0 1px 3px rgba(15,61,122,.06);display:flex;flex-direction:column;align-items:center}
+.kj-gauge .gw{position:relative;width:220px;height:118px;overflow:hidden}
+.kj-gauge .arc{position:absolute;left:0;top:0;width:220px;height:220px;border-radius:50%}
+.kj-gauge .hole{position:absolute;left:22px;top:22px;width:176px;height:176px;border-radius:50%;background:#fff}
+.kj-gauge .lim,.kj-gauge .nd{position:absolute;bottom:8px;transform-origin:50% 100%}
+.kj-gauge .lim{left:109px;width:2px;height:110px;background:linear-gradient(to top,transparent 0 86px,#0b0b0b 86px)}
+.kj-gauge .nd{left:108.5px;width:3px;height:84px;background:#0b0b0b;border-radius:3px 3px 0 0;animation:kj-jarum 1s cubic-bezier(.2,.8,.2,1) both}
+.kj-gauge .hub{position:absolute;left:102px;top:102px;width:16px;height:16px;border-radius:50%;background:#0b0b0b;box-shadow:0 0 0 3px #fff}
+.kj-gauge .gv{text-align:center;line-height:1.15;margin-top:2px}
+.kj-gauge .gv b{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.kj-gauge .gv span{font-size:.72rem;font-weight:700;letter-spacing:.05em;color:#52514e;text-transform:uppercase}
+.kj-foot .ch{display:inline-block;margin:0 3px;padding:1px 9px;border-radius:999px;background:#eaf1fb;color:#0f3d7a;font-weight:600}
+@keyframes kj-naik{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes kj-jalan{to{background-position:-52px 0}}
+@keyframes kj-mobil{from{left:-40px}to{left:100%}}
+@keyframes kj-geser{from{left:0}}
+@keyframes kj-tumbuh{from{transform:scaleX(0)}}
+@keyframes kj-jarum{from{transform:rotate(-90deg)}}
+@media (prefers-reduced-motion:reduce){.kj-card,.kj-meter,.kj-fak,.kj-note,.kj-rek,.kj-badge,.kj-gauge,.kj-mark,.kj-fak .bar i,
+.kj-gauge .nd,.kj-road i,.kj-road::after{animation:none!important}}
+@media print{section[data-testid="stSidebar"],header[data-testid="stHeader"],.stTabs [data-baseweb="tab-list"],
+.stDownloadButton,.stButton,[data-testid="stFileUploader"]{display:none!important}
+.kj-card,.kj-meter,.kj-fak,.kj-gauge,.kj-note,.kj-rek{break-inside:avoid;box-shadow:none}.kj-road::after{display:none}}
+@media (max-width:640px){.kj-gauge{width:auto}.kj-gauge .gw{transform:scale(.9);transform-origin:top center;margin-bottom:-10px}}
 </style>""")
 
 
@@ -236,11 +288,17 @@ def ringkasan_bar(nama, tipe, h):
         satuan = f'<span class="u">{u}</span>' if u else ""
         return f'<div class="it"><span class="lb">{lb}</span><b>{nilai}{satuan}</b></div>'
 
+    def dj_item(dj):
+        warna = HIJAU if dj <= 0.85 else MERAH
+        lebar = min(max(dj, 0.0), 1.2) / 1.2 * 100
+        return (f'<div class="it"><span class="lb">DJ</span><b>{_id(dj, 3)}</b>'
+                f'<div class="mini"><i style="width:{lebar:.1f}%;background:{warna}"></i></div></div>')
+
     return _satu_baris(
         '<div class="kj-bar">'
         + it("Ruas aktif", escape(nama)) + it("Tipe", escape(tipe))
         + it("Kapasitas C", _id(h["C"]), "smp/jam") + it("Arus Q", _id(h["Q"]), "smp/jam")
-        + it("DJ", _id(h["DJ"], 3)) + it("LOS", h["LOS"]) + pil + "</div>")
+        + dj_item(h["DJ"]) + it("LOS", h["LOS"]) + pil + "</div>")
 
 
 def lencana_status(dj, batas=0.85):
@@ -262,9 +320,29 @@ def cincin(dj, los, batas=0.85):
 <div class="in"><b>{_id(dj, 2)}</b><span>DJ · LOS {escape(str(los))}</span></div></div>""")
 
 
+def gauge_dj(dj, los, batas=0.85):
+    """Speedometer setengah lingkaran 0 - 1,20 berwarna menurut LOS, dengan jarum DJ dan garis batas."""
+    stop, sebelum = [], 0.0
+    for _, atas, bg, _, _ in SEGMEN_LOS:
+        stop.append(f"{bg} {sebelum / DJ_MAKS_METER * 180:.2f}deg {atas / DJ_MAKS_METER * 180:.2f}deg")
+        sebelum = atas
+    sudut = lambda v: min(max(v, 0.0), DJ_MAKS_METER) / DJ_MAKS_METER * 180 - 90
+    return _satu_baris(f"""
+<div class="kj-gauge"><div class="gw"><div class="arc" style="background:conic-gradient(from -90deg,{','.join(stop)},transparent 180deg)"></div>
+<div class="hole"></div><div class="lim" style="transform:rotate({sudut(batas):.2f}deg)"></div>
+<div class="nd" style="transform:rotate({sudut(dj):.2f}deg)"></div><div class="hub"></div></div>
+<div class="gv"><b>{_id(dj, 3)}</b><span>DJ · LOS {escape(str(los))}</span></div></div>""")
+
+
 def panel_status(dj, los, batas=0.85):
-    """Cincin DJ di kiri dan lencana status di kanan, dalam satu baris."""
-    return f'<div class="kj-status">{cincin(dj, los, batas)}{lencana_status(dj, batas)}</div>'
+    """Gauge DJ di kiri dan lencana status di kanan, dalam satu baris."""
+    return f'<div class="kj-status">{gauge_dj(dj, los, batas)}{lencana_status(dj, batas)}</div>'
+
+
+def brand(judul, sub):
+    """Kepala sidebar: logo kecil, judul, dan subjudul."""
+    return (f'<div class="kj-brand"><div class="lg">🛣️</div><div><b>{escape(judul)}</b>'
+            f'<span>{escape(sub)}</span></div></div>')
 
 
 def rekomendasi(daftar_kalimat, judul="🧭 Rekomendasi"):
@@ -349,5 +427,6 @@ def legenda_los(deskripsi=None):
     return f'<div class="kj-los">{"".join(baris)}</div>'
 
 
-def footer(teks):
-    return f'<div class="kj-foot">{escape(teks)}</div>'
+def footer(teks, chips=()):
+    ch = "".join(f'<span class="ch">{escape(c)}</span>' for c in chips)
+    return f'<div class="kj-foot">{ch}<div style="margin-top:6px">{escape(teks)}</div></div>'
