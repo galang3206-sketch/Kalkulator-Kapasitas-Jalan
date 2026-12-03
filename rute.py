@@ -193,17 +193,20 @@ def segmentasi(rute, interval=100.0, jendela=3):
 # ------------------------------------------------------------
 # DJ per segmen
 # ------------------------------------------------------------
-def analisis_rute(param, seg, searah=True, emp_tambah=None):
+def analisis_rute(param, seg, searah=True, emp_tambah=None, faktor_c=1.0):
     """DJ tiap segmen dengan tambahan emp KB pada arah menanjak.
 
     searah=True  : arah dominan (arus terbesar, `split` %) searah rute, yaitu A -> B.
     searah=False : arah dominan berlawanan, yaitu B -> A.
+    faktor_c     : pengali kapasitas dari faktor lingkungan (cuaca, permukaan, dll); 1,0 berarti tanpa koreksi.
     Segmen yang menanjak untuk A -> B (kelandaian > 0) menaikkan arus ekivalen KB milik arah A -> B;
     segmen yang menurun untuk A -> B menanjak bagi B -> A, sehingga KB arah B -> A yang terkena tambahan.
     """
+    if faktor_c <= 0:
+        raise ValueError("faktor_c harus positif")
     emp = {**EMP_TAMBAH_BAWAAN, **(emp_tambah or {})}
     h = hitung_kapasitas(**param)
-    c, q = h["C"], h["Q"]
+    c, q = h["C"] * faktor_c, h["Q"]  # faktor_c: pengali C dari faktor lingkungan (1,0 = tanpa)
     porsi_ab = param["split"] / 100.0 if searah else 1 - param["split"] / 100.0
     baris = []
     for g in seg["Kelandaian (%)"]:
@@ -224,11 +227,11 @@ def analisis_rute(param, seg, searah=True, emp_tambah=None):
     return pd.concat([seg.reset_index(drop=True), ekstra], axis=1)
 
 
-def bandingkan_arah(param, seg, emp_tambah=None):
+def bandingkan_arah(param, seg, emp_tambah=None, faktor_c=1.0):
     """Bandingkan dua pilihan arah dominan: DJ maksimum, DJ rata-rata (berbobot panjang), dan panjang yang tidak memenuhi."""
     baris = []
     for nama, searah in (("A → B", True), ("B → A", False)):
-        r = analisis_rute(param, seg, searah, emp_tambah)
+        r = analisis_rute(param, seg, searah, emp_tambah, faktor_c)
         tidak = r.loc[r["DJ"] > BATAS_DJ, "Panjang (m)"].sum()
         total = r["Panjang (m)"].sum()
         baris.append((nama, r["DJ"].max(), float(np.average(r["DJ"], weights=r["Panjang (m)"])),
