@@ -443,6 +443,62 @@ def grafik_peta_rute(h, searah=True):
 
 
 # ------------------------------------------------------------
+# Faktor lingkungan
+# ------------------------------------------------------------
+def grafik_dampak_faktor(df):
+    """DJ bila tiap faktor berlaku sendiri-sendiri, dibanding kondisi dasar PKJI dan batas 0,85."""
+    n = len(df)
+    fig, ax = plt.subplots(figsize=(9, 0.5 * n + 1.5))
+    y = list(range(n))[::-1]
+    for yi, (_, r) in zip(y, df.iterrows()):
+        warna = BIRU if r["DJ"] <= BATAS_DJ else ORANYE
+        ax.barh(yi, r["DJ"], color=warna, height=0.55, zorder=3, alpha=1.0 if r["Faktor"] in ("Semua faktor",) else 0.8)
+        _label_nilai(ax, r["DJ"], yi, f"{fmt_id(r['DJ'], 3)}  (×{fmt_id(r['Pengali C'], 2)})")
+    ax.set_yticks(y)
+    ax.set_yticklabels([f"{r['Faktor']}\n{r['Kondisi']}" if r["Kondisi"] not in ("-", "gabungan") else r["Faktor"]
+                        for _, r in df.iterrows()], fontsize=8.5)
+    _garis_batas(ax, BATAS_DJ, "Batas DJ = 0,85", arah="v")
+    ax.set_xlim(0, max(float(df["DJ"].max()), BATAS_DJ) * 1.25)
+    ax.set_xlabel("Derajat kejenuhan (DJ); × = pengali kapasitas")
+    _gaya(ax, "x")
+    ax.legend(handles=[Patch(color=BIRU, label="DJ ≤ 0,85"), Patch(color=ORANYE, label="DJ > 0,85")],
+              frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def grafik_matriks_kondisi(grid):
+    """Peta DJ cuaca x permukaan, diwarnai menurut LOS; kotak bergaris tebal = tidak memenuhi (DJ > 0,85)."""
+    import numpy as np
+    from matplotlib.colors import BoundaryNorm, ListedColormap
+
+    z = grid.values.astype(float)
+    batas = [0.0] + [s[1] for s in ui.SEGMEN_LOS[:-1]] + [max(float(np.nanmax(z)), 1.3) + 0.01]
+    cmap = ListedColormap([s[2] for s in ui.SEGMEN_LOS])
+    fig, ax = plt.subplots(figsize=(9, 0.62 * len(grid) + 1.9))
+    ax.imshow(z, cmap=cmap, norm=BoundaryNorm(batas, cmap.N), aspect="auto", origin="upper")
+    for i in range(z.shape[0]):
+        for j in range(z.shape[1]):
+            seg = next(s for s in ui.SEGMEN_LOS if z[i, j] <= s[1] or s is ui.SEGMEN_LOS[-1])
+            ax.text(j, i, fmt_id(z[i, j], 2), ha="center", va="center", fontsize=10, fontweight="bold", color=seg[3])
+            if z[i, j] > BATAS_DJ:
+                ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.2))
+    ax.set_xticks(range(grid.shape[1]))
+    ax.set_xticklabels([textwrap.fill(str(c), 18) for c in grid.columns], fontsize=8.5)
+    ax.set_yticks(range(grid.shape[0]))
+    ax.set_yticklabels(list(grid.index), fontsize=8.5)
+    ax.xaxis.tick_top()
+    ax.set_xlabel("Kondisi permukaan jalan", labelpad=10)
+    ax.xaxis.set_label_position("top")
+    ax.set_ylabel("Cuaca")
+    ax.tick_params(length=0)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    fig.tight_layout()
+    return fig
+
+
+# ------------------------------------------------------------
 # Laporan PDF (3 halaman A4)
 # ------------------------------------------------------------
 _A4 = (8.27, 11.69)
