@@ -18,6 +18,8 @@ from matplotlib.patches import Patch  # noqa: E402
 
 from analisis import BATAS_DJ, NAMA_KUSTOM, interpretasi  # noqa: E402
 from kapasitas import KELAS_HS, hitung_kapasitas  # noqa: E402
+from lanjutan import cadangan, peta_panas, sensitivitas  # noqa: E402
+import ui  # noqa: E402
 
 # ---- Palet (nilai tervalidasi, lihat catatan di akhir berkas) ----
 PERMUKAAN = "#fcfcfb"
@@ -68,6 +70,35 @@ def format_rincian(df):
 
     out["Nilai"] = out.apply(fmt, axis=1)
     return out
+
+
+def styler_status(df, kolom="Status"):
+    """Warnai kolom status (hijau = memenuhi, merah = tidak) dan kolom Prioritas bila ada."""
+    if kolom not in df.columns:
+        return df
+
+    def warna(v):
+        if v == "Memenuhi":
+            return "background-color:#e9f6e9;color:#006300;font-weight:600"
+        if v == "Tidak memenuhi":
+            return "background-color:#fbeaea;color:#a82727;font-weight:600"
+        return ""
+
+    def warna_prioritas(v):
+        return {"Mendesak": "background-color:#fbeaea;color:#a82727;font-weight:600",
+                "Perlu perbaikan": "background-color:#fdf0e6;color:#9a4a12;font-weight:600",
+                "Pantau": "background-color:#fff8e1;color:#7a5b00;font-weight:600",
+                "Aman": "background-color:#e9f6e9;color:#006300;font-weight:600"}.get(v, "")
+
+    try:
+        sty = df.style
+        terapkan = getattr(sty, "map", None) or sty.applymap  # pandas >= 2.1 memakai map
+        sty = terapkan(warna, subset=[kolom])
+        if "Prioritas" in df.columns:
+            sty = (getattr(sty, "map", None) or sty.applymap)(warna_prioritas, subset=["Prioritas"])
+        return sty
+    except Exception:
+        return df
 
 
 # ------------------------------------------------------------
@@ -250,7 +281,84 @@ def grafik_jam_puncak(res):
 
 
 # ------------------------------------------------------------
-# Laporan PDF (2 halaman A4)
+# Sensitivitas (tornado) dan peta panas
+# ------------------------------------------------------------
+def _panel_sensitivitas(ax, df, dj0):
+    n = len(df)
+    y = list(range(n))[::-1]
+    for yi, (_, r) in zip(y, df.iterrows()):
+        if r["Ayunan"] < 1e-9:
+            ax.annotate("tidak berpengaruh", (dj0, yi), xytext=(8, 0), textcoords="offset points",
+                        va="center", fontsize=8.5, color=TINTA_2)
+            continue
+        for dj in (r["DJ A"], r["DJ B"]):
+            if dj != dj or abs(dj - dj0) < 1e-9:
+                continue
+            warna = BIRU if dj < dj0 else ORANYE
+            ax.barh(yi, dj - dj0, left=dj0, color=warna, height=0.5, zorder=3)
+            kanan = dj > dj0
+            ax.annotate(fmt_id(dj, 3), (dj, yi), xytext=(6 if kanan else -6, 0), textcoords="offset points",
+                        va="center", ha="left" if kanan else "right", fontsize=8.5, zorder=5,
+                        bbox=dict(facecolor=PERMUKAAN, edgecolor="none", pad=1.5))
+    ax.axvline(dj0, color=TINTA, linewidth=1.4, zorder=4)
+    ax.set_yticks(y)
+    ax.set_yticklabels([f"{r['Variabel']}\n({r['Perubahan A']} / {r['Perubahan B']})" for _, r in df.iterrows()],
+                       fontsize=8.5)
+    _garis_batas(ax, BATAS_DJ, "Batas DJ = 0,85", arah="v")
+    semua = [v for v in list(df["DJ A"]) + list(df["DJ B"]) + [dj0, BATAS_DJ] if v == v]
+    lebar = max(semua) - min(semua)
+    ax.set_xlim(min(semua) - 0.18 * lebar - 0.02, max(semua) + 0.22 * lebar + 0.02)
+    ax.set_xlabel(f"Derajat kejenuhan (DJ); garis hitam = kondisi saat ini ({fmt_id(dj0, 3)})")
+    _gaya(ax, "x")
+    ax.legend(handles=[Patch(color=BIRU, label="DJ turun (membaik)"), Patch(color=ORANYE, label="DJ naik (memburuk)")],
+              frameon=False, loc="lower right", fontsize=8)
+
+
+def grafik_sensitivitas(df, dj0):
+    fig, ax = plt.subplots(figsize=(9, 0.62 * len(df) + 1.6))
+    _panel_sensitivitas(ax, df, dj0)
+    fig.tight_layout()
+    return fig
+
+
+def grafik_peta_panas(grid, param, h):
+    """Peta panas DJ berwarna menurut LOS. Garis tebal = batas DJ 0,85; kotak hitam = kondisi saat ini."""
+    import numpy as np
+    from matplotlib.colors import BoundaryNorm, ListedColormap
+
+    z = grid.values.astype(float)
+    batas = [0.0] + [s[1] for s in ui.SEGMEN_LOS[:-1]] + [max(float(np.nanmax(z)), 1.3) + 0.01]
+    cmap = ListedColormap([s[2] for s in ui.SEGMEN_LOS])
+    norm = BoundaryNorm(batas, cmap.N)
+    fig, ax = plt.subplots(figsize=(9, 0.5 * len(grid) + 2.2))
+    ax.imshow(z, cmap=cmap, norm=norm, aspect="auto", origin="lower")
+    for i in range(z.shape[0]):
+        for j in range(z.shape[1]):
+            if z[i, j] == z[i, j]:
+                huruf = next(s for s in ui.SEGMEN_LOS if z[i, j] <= s[1] or s is ui.SEGMEN_LOS[-1])
+                ax.text(j, i, fmt_id(z[i, j], 2), ha="center", va="center", fontsize=8, color=huruf[3])
+    if np.isfinite(z).all() and z.min() < BATAS_DJ < z.max():
+        ax.contour(z, levels=[BATAS_DJ], colors=[TINTA], linewidths=2.2)
+    ax.set_xticks(range(grid.shape[1]))
+    ax.set_xticklabels([fmt_id(c, 1) for c in grid.columns])
+    ax.set_yticks(range(grid.shape[0]))
+    ax.set_yticklabels([f"{fmt_id(s * 100)}%" for s in grid.index])
+    ax.set_xlabel("Lebar jalur efektif total (m)")
+    ax.set_ylabel("Volume terhadap kondisi saat ini")
+    ax.set_title("Derajat kejenuhan menurut lebar jalur dan volume (garis tebal: DJ = 0,85)")
+    ax.tick_params(length=0)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    if 1.0 in list(grid.index):
+        i = list(grid.index).index(1.0)
+        j = int(np.argmin(np.abs(np.array(grid.columns, dtype=float) - param["lebar_total"])))
+        ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.4, linestyle=":"))
+    fig.tight_layout()
+    return fig
+
+
+# ------------------------------------------------------------
+# Laporan PDF (3 halaman A4)
 # ------------------------------------------------------------
 _A4 = (8.27, 11.69)
 
@@ -341,6 +449,29 @@ def laporan_pdf(identitas, param, h, nama_ruas=""):
         _panel_hs(fig.add_axes([0.14, 0.17, 0.78, 0.30]), h, param)
         fig.text(0.08, 0.04, "Grafik atas membandingkan arus dan kapasitas; grafik bawah menunjukkan "
                              "sensitivitas kapasitas terhadap kelas hambatan samping.", fontsize=7.5, color=REDUP)
+        pdf.savefig(fig)
+        plt.close(fig)
+
+        # ---------- Halaman 3: cadangan kapasitas dan sensitivitas ----------
+        fig = plt.figure(figsize=_A4)
+        fig.text(0.08, 0.955, "E. Cadangan kapasitas dan sensitivitas", fontsize=10.5, fontweight="bold", va="top")
+        cad = cadangan(param, h)
+        if cad["persen"] is None:
+            ringkas = "Arus saat ini nol, sehingga cadangan tidak dihitung."
+        elif h["DJ"] <= BATAS_DJ:
+            ringkas = (f"Arus maksimum agar DJ tetap 0,85 adalah {fmt_id(cad['q_maks'])} smp/jam. Arus masih dapat naik "
+                       f"sekitar {fmt_id(cad['persen'])}% (cadangan {fmt_id(cad['selisih'])} smp/jam).")
+        else:
+            ringkas = (f"Arus maksimum agar DJ = 0,85 adalah {fmt_id(cad['q_maks'])} smp/jam. Arus saat ini melebihi "
+                       f"batas sekitar {fmt_id(-cad['persen'])}% (kelebihan {fmt_id(-cad['selisih'])} smp/jam).")
+        fig.text(0.08, 0.925, "\n".join(textwrap.wrap(ringkas, 105)), fontsize=8.8, va="top", linespacing=1.3)
+        sens, dj0 = sensitivitas(param)
+        ax3 = fig.add_axes([0.36, 0.56, 0.56, 0.28])
+        _panel_sensitivitas(ax3, sens, dj0)
+        ax3.set_title("Pengaruh perubahan satu variabel terhadap DJ")
+        fig.text(0.08, 0.06, "Tiap variabel diubah sendiri-sendiri sementara variabel lain tetap. "
+                             "Batang lebih panjang berarti DJ lebih peka terhadap variabel itu.",
+                 fontsize=7.5, color=REDUP)
         pdf.savefig(fig)
         plt.close(fig)
     return buf.getvalue()
