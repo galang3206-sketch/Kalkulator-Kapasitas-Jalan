@@ -47,6 +47,19 @@ from kapasitas import (
     hitung_kapasitas,
     kelas_hambatan_samping,
 )
+from faktor_lain import (
+    FAKTOR_MAKS,
+    FAKTOR_MIN,
+    KATEGORI,
+    TURUN_PER_100M_BAWAAN,
+    dampak_per_faktor,
+    faktor_baris,
+    faktor_gabungan,
+    matriks_cuaca_permukaan,
+    rekomendasi_faktor,
+    terapkan,
+    toleransi,
+)
 from lanjutan import PRIORITAS, cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
 from rute import EMP_TAMBAH_BAWAAN, analisis_rute, bandingkan_arah, baca_rute, contoh_rute, ringkas_rute, segmentasi, siapkan_rute
 from tampilan import (
@@ -55,6 +68,8 @@ from tampilan import (
     format_df,
     format_rincian,
     grafik_jam_puncak,
+    grafik_dampak_faktor,
+    grafik_matriks_kondisi,
     grafik_perbandingan,
     grafik_peta_panas,
     grafik_peta_rute,
@@ -280,9 +295,9 @@ st.markdown(ui.hero("Kalkulator Kapasitas Jalan Perkotaan",
                     ["Acuan PKJI", "Mata Kuliah Aplikasi Komputer", IDENTITAS]), unsafe_allow_html=True)
 ringkas = st.empty()  # bilah ringkasan ruas aktif, diisi setelah perhitungan di tab Kalkulator
 
-(tab_hitung, tab_skenario, tab_proyeksi, tab_lanjut, tab_rute, tab_banding,
+(tab_hitung, tab_skenario, tab_proyeksi, tab_lanjut, tab_faktor, tab_rute, tab_banding,
  tab_survei, tab_batch, tab_teori) = st.tabs([
-    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🔬 Analisis lanjutan", "🧭 Rute & elevasi",
+    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🔬 Analisis lanjutan", "🌦️ Faktor lingkungan", "🧭 Rute & elevasi",
     "🗂️ Perbandingan ruas",
     "⏱️ Jam puncak", "📑 Banyak ruas", "📘 Teori",
 ])
@@ -593,6 +608,76 @@ with tab_lanjut:
                            file_name="analisis_lanjutan.xlsx", mime=MIME_XLSX, key="dl_lanjut")
 
 # ============================================================
+# TAB 4b - Faktor lingkungan (cuaca, permukaan, tikungan, pencahayaan, ketinggian)
+# ============================================================
+with tab_faktor:
+    if "hasil" not in st.session_state:
+        st.session_state["faktor_lain_c"] = 1.0
+        belum_hitung()
+    else:
+        param = st.session_state["hasil"]["param"]
+        nama = st.session_state["hasil"]["nama"]
+        seksi(f"Faktor lingkungan · {nama}")
+        st.info("PKJI jalan perkotaan hanya memuat faktor lebar jalur, pemisahan arah, hambatan samping, dan ukuran kota. "
+                "Cuaca, permukaan, tikungan, pencahayaan, dan ketinggian di tab ini adalah **asumsi what-if** (pengali kapasitas) "
+                "yang bisa Anda ubah, bukan angka PKJI. Pengaruh kelandaian dan arah ada di tab *Rute & elevasi*.")
+        with st.container(border=True):
+            seksi("Kondisi yang diuji", 1)
+            pilihan, ubah = {}, {}
+            kol = st.columns(2)
+            for i, (kat, opsi) in enumerate(KATEGORI.items()):
+                with kol[i % 2]:
+                    pilihan[kat] = st.selectbox(kat, list(opsi), key=f"fl_pil_{kat}")
+                    ubah[kat] = st.number_input(f"Pengali kapasitas · {kat}", FAKTOR_MIN, FAKTOR_MAKS,
+                                                float(opsi[pilihan[kat]]), 0.01, key=f"fl_val_{kat}_{pilihan[kat]}",
+                                                help="1,00 = tanpa pengaruh. Nilai bawaan adalah asumsi; ganti sesuai acuan atau data lokal.")
+            k1, k2 = st.columns(2)
+            with k1:
+                mdpl = st.number_input("Ketinggian lokasi (mdpl)", 0, 4000, 0, 50, key="fl_mdpl")
+            with k2:
+                turun = st.number_input("Penurunan kapasitas per 100 m di atas 1.000 mdpl (%)", 0.0, 5.0,
+                                        TURUN_PER_100M_BAWAAN, 0.1, key="fl_turun",
+                                        help="Asumsi. Metode standar tidak memuat pengaruh ketinggian.")
+        df_f = faktor_baris(pilihan, ubah, mdpl, turun)
+        f_gab = faktor_gabungan(df_f)
+        st.session_state["faktor_lain_c"] = f_gab  # dipakai tab Rute & elevasi
+        r = terapkan(param, f_gab)
+        tol = toleransi(param)
+
+        seksi("Hasil dengan faktor lingkungan", 2)
+        st.markdown(ui.panel_status(r["DJ1"], r["LOS1"]), unsafe_allow_html=True)
+        selisih = r["DJ1"] - r["DJ0"]
+        kartu(("DJ dasar (PKJI)", fmt_id(r["DJ0"], 3), "", ui.BIRU, f"LOS {r['LOS0']}"),
+              ("DJ dengan faktor", fmt_id(r["DJ1"], 3), "", ui.MERAH if r["DJ1"] > BATAS_DJ else ui.HIJAU,
+               f"LOS {r['LOS1']} · {'+' if selisih >= 0 else '−'}{fmt_id(abs(selisih), 3)}"),
+              ("Kapasitas C", fmt_id(r["C1"]), "smp/jam", ui.ORANYE, f"dasar {fmt_id(r['C0'])}"),
+              ("Pengali gabungan", fmt_id(f_gab, 3), "", ui.BIRU, f"arus maks {fmt_id(r['q_maks1'])} smp/jam"))
+        st.markdown(ui.rekomendasi(rekomendasi_faktor(param, r, tol), judul="🧭 Ringkasan"), unsafe_allow_html=True)
+
+        seksi("Pengaruh tiap faktor", 3)
+        dampak = dampak_per_faktor(param, df_f)
+        with st.container(border=True):
+            tampilkan_grafik(grafik_dampak_faktor(dampak))
+        with st.expander("Tabel faktor dan dampaknya"):
+            st.dataframe(format_df(dampak, {"Pengali C": 3, "C (smp/jam)": 0, "DJ": 3, "Selisih DJ": 3}), hide_index=True)
+
+        seksi("Cuaca dan permukaan jalan", 4)
+        st.write("DJ untuk tiap kombinasi cuaca dan kondisi permukaan (nilai bawaan tabel). Kotak bergaris tebal tidak memenuhi (DJ > 0,85). "
+                 "Faktor lain mengikuti pilihan di atas.")
+        grid_f = matriks_cuaca_permukaan(param, df_f)
+        with st.container(border=True):
+            tampilkan_grafik(grafik_matriks_kondisi(grid_f))
+        st.caption(f"Toleransi: ruas ini tetap memenuhi selama pengali kapasitas gabungan ≥ {fmt_id(tol['f_min'], 2)} "
+                   f"(penurunan maksimum sekitar {fmt_id(tol['turun_maks_persen'], 0)}%)." if tol["f_min"] <= 1 else
+                   "Ruas ini sudah tidak memenuhi pada kondisi dasar.")
+        if abs(f_gab - 1.0) > 1e-9:
+            st.caption("Pengali gabungan ini ikut diterapkan pada kapasitas di tab Rute & elevasi.")
+        st.download_button("⬇ Faktor lingkungan (Excel)",
+                           data=excel_bytes(Faktor=df_f, Dampak=dampak,
+                                            CuacaPermukaan=grid_f.rename_axis("Cuaca").reset_index()),
+                           file_name="faktor_lingkungan.xlsx", mime=MIME_XLSX, key="dl_faktor")
+
+# ============================================================
 # TAB 5 - Rute, arah, dan elevasi
 # ============================================================
 with tab_rute:
@@ -661,10 +746,13 @@ with tab_rute:
                     with e3:
                         t_curam = st.number_input("Curam (≥ 9%)", 0.0, 3.0, EMP_TAMBAH_BAWAAN["Curam"], 0.05, key="rt_e_curam")
                 emp_t = {"Landai": t_landai, "Sedang": t_sedang, "Curam": t_curam}
+                faktor_c = float(st.session_state.get("faktor_lain_c", 1.0))
+                if abs(faktor_c - 1.0) > 1e-9:
+                    st.info(f"Faktor lingkungan dari tab Faktor lingkungan ikut diterapkan: kapasitas C × {fmt_id(faktor_c, 3)}.")
 
             try:
                 seg = segmentasi(rute, interval, jendela)
-                hasil_r = analisis_rute(param, seg, searah, emp_t)
+                hasil_r = analisis_rute(param, seg, searah, emp_t, faktor_c)
             except ValueError as e:
                 st.error(f"Rute tidak bisa dianalisis: {e}")
             else:
@@ -708,7 +796,7 @@ with tab_rute:
                         tampilkan_grafik(fig_peta)
 
                 seksi("Pengaruh arah arus dominan", 6)
-                banding_a = bandingkan_arah(param, seg, emp_t)
+                banding_a = bandingkan_arah(param, seg, emp_t, faktor_c)
                 st.dataframe(format_df(banding_a, {"DJ maks": 3, "DJ rata-rata": 3, "Tidak memenuhi (m)": 0,
                                                    "Tidak memenuhi (%)": 0}), hide_index=True)
                 if param["split"] <= 50.0 or param["kb"] == 0:
@@ -919,6 +1007,8 @@ with tab_teori:
     st.latex(r"Q_{maks} = 0{,}85 \times C \qquad \Delta Q = Q_{maks} - Q")
     st.write("Kelandaian segmen rute, dan arus ekivalen dengan tambahan emp KB pada arah menanjak (asumsi):")
     st.latex(r"g = \dfrac{\Delta z}{L} \times 100\% \qquad Q_{seg} = Q + KB_{tanjak} \times \Delta emp(g)")
+    st.write("Faktor lingkungan di luar PKJI (cuaca, permukaan, tikungan, pencahayaan, ketinggian) dimodelkan sebagai pengali kapasitas (asumsi):")
+    st.latex(r"C_{lingk} = C \times \prod_i f_i \qquad DJ_{lingk} = \dfrac{Q}{C_{lingk}}")
     seksi("Tingkat pelayanan (LOS)")
     st.markdown(ui.legenda_los(DESKRIPSI_LOS), unsafe_allow_html=True)
 
@@ -926,6 +1016,7 @@ with tab_teori:
     st.markdown(
         "- Mencakup jalan perkotaan tipe 2/2 TT, 4/2 TT, dan 4/2 T.\n"
         "- Tambahan emp KB pada tanjakan (tab Rute & elevasi) adalah asumsi pengguna, bukan nilai PKJI jalan perkotaan.\n"
+        "- Pengali faktor lingkungan (tab Faktor lingkungan) adalah asumsi what-if yang bisa diubah, bukan nilai PKJI.\n"
         "- Jalan luar kota, jalan bebas hambatan, 6/2 T, dan jalan satu arah belum tercakup.\n"
         "- Nilai tabel pada `kapasitas.py` (C₀, faktor, emp, batas LOS) perlu dicocokkan dengan edisi PKJI yang dipakai.\n"
         "- Skenario dan proyeksi bersifat indikatif: volume dianggap tumbuh geometrik dan kapasitas tetap.\n"
