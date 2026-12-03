@@ -5,6 +5,7 @@ Jalankan di komputer sendiri:  streamlit run app.py
 Berkas pendukung:
   kapasitas.py  data tabel dan rumus      analisis.py  skenario, proyeksi, jam puncak, daftar ruas
   tampilan.py   grafik dan laporan PDF    ui.py        gaya dan kartu HTML
+  lanjutan.py   cadangan kapasitas, sensitivitas, peta panas, rekomendasi
 """
 import io
 import json
@@ -45,6 +46,7 @@ from kapasitas import (
     hitung_kapasitas,
     kelas_hambatan_samping,
 )
+from lanjutan import PRIORITAS, cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
 from tampilan import (
     buat_grafik,
     fmt_id,
@@ -52,13 +54,16 @@ from tampilan import (
     format_rincian,
     grafik_jam_puncak,
     grafik_perbandingan,
+    grafik_peta_panas,
     grafik_proyeksi,
+    grafik_sensitivitas,
     grafik_skenario,
     laporan_pdf,
+    styler_status,
 )
 
 # ---- Identitas bawaan (bisa juga diubah dari kolom di sidebar) ----
-IDENTITAS_BAWAAN = "Dwi Galang | 2420503072 | Program Studi Teknik Sipil"
+IDENTITAS_BAWAAN = "Nama Anda | NIM | Program Studi Teknik Sipil"
 
 st.set_page_config(page_title="Kalkulator Kapasitas Jalan", page_icon="🛣️", layout="wide",
                    initial_sidebar_state="expanded")
@@ -94,6 +99,21 @@ def muat_contoh(nama):
 def atur_ulang():
     terapkan_input(DEFAULT_INPUT)
     st.toast("Input dikembalikan ke nilai awal")
+
+
+def muat_kasus():
+    """Muat kasus dari file JSON hasil 'Simpan kasus'. Input divalidasi sebelum dipakai."""
+    berkas = st.session_state.get("unggah_kasus")
+    if berkas is None:
+        return
+    try:
+        data = json.load(berkas)
+        param = data["param"]
+        hitung_kapasitas(**param)
+        terapkan_input(input_dari_param(str(data.get("nama", "Kasus dimuat")), param))
+        st.toast("Kasus dimuat dari file")
+    except Exception as e:
+        st.toast(f"File kasus tidak valid: {e}")
 
 
 def pakai_kelas_hs():
@@ -182,6 +202,16 @@ def c_proyeksi(param_json, tumbuh_json, tahun):
     return proyeksi(json.loads(param_json), json.loads(tumbuh_json), tahun)
 
 
+@st.cache_data(show_spinner=False)
+def c_sens(param_json, persen):
+    return sensitivitas(json.loads(param_json), persen)
+
+
+@st.cache_data(show_spinner=False)
+def c_peta(param_json):
+    return peta_panas(json.loads(param_json))
+
+
 def tampilkan_grafik(fig):
     st.pyplot(fig)
     plt.close(fig)
@@ -201,12 +231,19 @@ def baca_berkas(berkas):
     return pd.read_csv(berkas)
 
 
-def seksi(teks):
-    st.markdown(ui.judul_seksi(teks), unsafe_allow_html=True)
+def seksi(teks, nomor=None):
+    st.markdown(ui.judul_seksi(teks, nomor), unsafe_allow_html=True)
+
+
+def kartu(*items):
+    """Deretan kartu angka seragam: kartu(("Label", "nilai", "satuan", warna[, "keterangan"]), ...)."""
+    st.markdown(ui.grid_kartu(list(items)), unsafe_allow_html=True)
 
 
 def belum_hitung():
-    st.info("Isi data di tab **Kalkulator** terlebih dahulu. Hasilnya dipakai oleh tab ini.")
+    st.markdown(ui.kosong("🧮", "Belum ada hasil",
+                          "Isi data di tab Kalkulator terlebih dahulu. Hasilnya dipakai oleh tab ini."),
+                unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------
@@ -221,12 +258,11 @@ with st.sidebar:
     for _nama in CONTOH_KASUS:
         st.button(_nama, on_click=muat_contoh, args=(_nama,), key=f"contoh_{_nama}")
     st.button("↺ Atur ulang input", on_click=atur_ulang, key="btn_reset")
+    seksi("Muat kasus")
+    st.file_uploader("File kasus (JSON)", type=["json"], key="unggah_kasus", on_change=muat_kasus,
+                     help="File hasil tombol 'Simpan kasus' di tab Kalkulator. Berguna untuk melanjutkan pekerjaan nanti.")
     seksi("Tingkat pelayanan (LOS)")
-    st.markdown(
-        "| LOS | DJ |\n|---|---|\n"
-        "| A | ≤ 0,20 |\n| B | 0,21 - 0,44 |\n| C | 0,45 - 0,74 |\n"
-        "| D | 0,75 - 0,84 |\n| E | 0,85 - 1,00 |\n| F | > 1,00 |"
-    )
+    st.markdown(ui.legenda_los(), unsafe_allow_html=True)
     st.caption("Batas kinerja yang disyaratkan: DJ ≤ 0,85.")
 
 IDENTITAS = st.session_state["identitas"].strip() or IDENTITAS_BAWAAN
@@ -238,10 +274,11 @@ st.markdown(ui.hero("Kalkulator Kapasitas Jalan Perkotaan",
                     "Hitung kapasitas, derajat kejenuhan, dan tingkat pelayanan, lalu uji skenario "
                     "perbaikan dan proyeksi lalu lintas.",
                     ["Acuan PKJI", "Mata Kuliah Aplikasi Komputer", IDENTITAS]), unsafe_allow_html=True)
+ringkas = st.empty()  # bilah ringkasan ruas aktif, diisi setelah perhitungan di tab Kalkulator
 
-(tab_hitung, tab_skenario, tab_proyeksi, tab_banding,
+(tab_hitung, tab_skenario, tab_proyeksi, tab_lanjut, tab_banding,
  tab_survei, tab_batch, tab_teori) = st.tabs([
-    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🗂️ Perbandingan ruas",
+    "🧮 Kalkulator", "🛠️ Skenario perbaikan", "📈 Proyeksi", "🔬 Analisis lanjutan", "🗂️ Perbandingan ruas",
     "⏱️ Jam puncak", "📑 Banyak ruas", "📘 Teori",
 ])
 
@@ -249,18 +286,18 @@ st.markdown(ui.hero("Kalkulator Kapasitas Jalan Perkotaan",
 # TAB 1 - Kalkulator (hasil langsung, tanpa tombol hitung)
 # ============================================================
 with tab_hitung:
-    with st.expander("Panduan singkat"):
-        st.markdown(
-            "1. Isi data di kolom kiri (atau klik **contoh kasus** di sidebar). Hasil di kanan **berubah langsung**.\n"
-            "2. Buka tab **Skenario perbaikan** dan **Proyeksi** untuk menguji solusi dan umur jalan.\n"
-            "3. Klik **Unduh laporan (PDF)**, atau **Simpan ke daftar perbandingan** untuk membandingkan beberapa ruas."
-        )
+    with st.expander("Panduan singkat", expanded=True):
+        st.markdown(ui.panduan([
+            ("Isi data", "Isi kolom kiri, atau klik salah satu contoh kasus di sidebar."),
+            ("Lihat hasil", "Kartu, meter DJ, dan interpretasi di kanan berubah langsung saat Anda mengetik."),
+            ("Uji solusi dan laporkan", "Coba tab Skenario dan Proyeksi, lalu unduh laporan PDF atau simpan ruas untuk dibandingkan."),
+        ]), unsafe_allow_html=True)
 
     kiri, kanan = st.columns([4, 6], gap="large")
 
     with kiri:
         with st.container(border=True):
-            seksi("1 · Data geometrik")
+            seksi("Data geometrik", 1)
             st.text_input("Nama ruas / lokasi", key="in_nama")
             tipe = st.selectbox("Tipe jalan", list(TIPE_JALAN.keys()), key="in_tipe",
                                 format_func=lambda k: f"{k} · {TIPE_JALAN[k]['nama']}")
@@ -273,7 +310,7 @@ with tab_hitung:
                                     step=5.0, format="%.0f", key="in_split")
 
         with st.container(border=True):
-            seksi("2 · Tepi jalan dan lingkungan")
+            seksi("Tepi jalan dan lingkungan", 2)
             jenis = st.radio("Tepi jalan", ["bahu", "kereb"], horizontal=True, key="in_jenis",
                              format_func=lambda k: "Jalan berbahu" if k == "bahu" else "Jalan berkereb")
             lebar_hs = st.number_input("Lebar bahu / jarak kereb ke penghalang (m)", min_value=0.0,
@@ -287,7 +324,7 @@ with tab_hitung:
             kota = st.selectbox("Ukuran kota", list(UKURAN_KOTA_OPSI.keys()), key="in_kota")
 
         with st.container(border=True):
-            seksi("3 · Volume lalu lintas (dua arah, jam puncak)")
+            seksi("Volume lalu lintas (dua arah, jam puncak)", 3)
             kr = st.number_input("Kendaraan ringan, KR (kend/jam)", min_value=0.0, step=10.0,
                                  format="%.0f", key="in_kr")
             kb = st.number_input("Kendaraan berat, KB (kend/jam)", min_value=0.0, step=10.0,
@@ -306,14 +343,23 @@ with tab_hitung:
             h = hitung_kapasitas(**param)
         except ValueError as e:
             st.session_state.pop("hasil", None)
+            ringkas.empty()
             st.error(f"Input tidak valid: {e}")
         else:
             st.session_state["hasil"] = {"param": param, "hasil": h, "nama": nama}
+            ringkas.markdown(ui.ringkasan_bar(nama, tipe, h), unsafe_allow_html=True)
 
             seksi(f"Hasil · {nama}")
             st.markdown(ui.kartu_hasil(h), unsafe_allow_html=True)
-            st.markdown(ui.lencana_status(h["DJ"]), unsafe_allow_html=True)
+            st.markdown(ui.panel_status(h["DJ"], h["LOS"]), unsafe_allow_html=True)
             st.markdown(ui.meter_dj(h["DJ"]), unsafe_allow_html=True)
+            cad = cadangan(param, h)
+            if cad["persen"] is not None:
+                lebih = cad["selisih"] < 0
+                tanda = "−" if cad["persen"] < 0 else "+"
+                kartu(("Arus maksimum (DJ = 0,85)", fmt_id(cad["q_maks"]), "smp/jam", ui.BIRU),
+                      ("Kelebihan arus" if lebih else "Cadangan kapasitas", fmt_id(abs(cad["selisih"])), "smp/jam",
+                       ui.MERAH if lebih else ui.HIJAU, f"{tanda}{fmt_id(abs(cad['persen']), 1)}% dari arus saat ini"))
             for p in h["peringatan"]:
                 st.warning(p)
             st.markdown(ui.catatan(interpretasi(param, h)), unsafe_allow_html=True)
@@ -330,7 +376,7 @@ with tab_hitung:
             with st.container(border=True):
                 tampilkan_grafik(buat_grafik(h, param))
 
-            a, b, c = st.columns(3)
+            a, b, k, c = st.columns(4)
             with a:
                 st.download_button("⬇ Laporan (PDF)", data=c_pdf(IDENTITAS, nama, pj(param)),
                                    file_name="laporan_kapasitas_jalan.pdf", mime="application/pdf", key="dl_pdf")
@@ -339,6 +385,11 @@ with tab_hitung:
                 st.download_button("⬇ Hasil (Excel)",
                                    data=excel_bytes(Input=_in, Hasil=h["rincian"].astype({"Nilai": object})),
                                    file_name="hasil_kapasitas_jalan.xlsx", mime=MIME_XLSX, key="dl_hasil_xlsx")
+            with k:
+                st.download_button("⬇ Simpan kasus (JSON)",
+                                   data=json.dumps({"nama": nama, "param": param}, ensure_ascii=False, indent=2).encode("utf-8"),
+                                   file_name="kasus_kapasitas_jalan.json", mime="application/json", key="dl_kasus",
+                                   help="Simpan semua input ruas ini. Muat lagi lewat sidebar kapan saja.")
             with c:
                 st.button("＋ Simpan ke perbandingan", on_click=simpan_ruas, key="btn_simpan")
 
@@ -381,7 +432,7 @@ with tab_skenario:
         tabel_s = format_df(df_s, {"Lebar (m)": 2, "C (smp/jam)": 0, "Q (smp/jam)": 0, "DJ": 3})
         if (tabel_s["Catatan"] == "").all():
             tabel_s = tabel_s.drop(columns=["Catatan"])
-        st.dataframe(tabel_s, hide_index=True)
+        st.dataframe(styler_status(tabel_s), hide_index=True)
         with st.container(border=True):
             tampilkan_grafik(grafik_skenario(df_s))
 
@@ -403,10 +454,9 @@ with tab_skenario:
             st.warning(f"Pada rentang lebar tabel PKJI ({fmt_id(awal, 2)} - {fmt_id(akhir, 2)} m), "
                        "DJ ≤ 0,85 tidak tercapai. Pertimbangkan menambah lajur.")
         else:
-            x1, x2, x3 = st.columns(3)
-            x1.metric("Lebar total minimum agar DJ ≤ 0,85", f"{fmt_id(w, 2)} m")
-            x2.metric("Lebar eksisting", f"{fmt_id(param['lebar_total'], 2)} m")
-            x3.metric("Selisih", f"{fmt_id(max(w - param['lebar_total'], 0), 2)} m")
+            kartu(("Lebar total minimum", fmt_id(w, 2), "m", ui.BIRU, "agar DJ ≤ 0,85"),
+                  ("Lebar eksisting", fmt_id(param["lebar_total"], 2), "m", ui.ORANYE),
+                  ("Tambahan lebar", fmt_id(max(w - param["lebar_total"], 0), 2), "m", "#52514e"))
             if w <= awal + 1e-9:
                 st.caption("Nilai ini berada di batas bawah rentang tabel, jadi jalan sudah memenuhi "
                            "pada lebar terkecil yang tercakup tabel.")
@@ -449,10 +499,10 @@ with tab_proyeksi:
             df2, th2 = c_proyeksi(pj({**param, **kustom}), pj(laju), umur)
 
         akhir = df_p.iloc[-1]
-        p1, p2, p3 = st.columns(3)
-        p1.metric("DJ saat ini", fmt_id(df_p.iloc[0]["DJ"], 3))
-        p2.metric(f"DJ tahun ke-{umur}", fmt_id(akhir["DJ"], 3))
-        p3.metric("Mulai jenuh (DJ > 0,85)", "Belum jenuh" if tahun_jenuh is None else f"Tahun ke-{tahun_jenuh}")
+        kartu(("DJ saat ini", fmt_id(df_p.iloc[0]["DJ"], 3), "", ui.BIRU),
+              (f"DJ tahun ke-{umur}", fmt_id(akhir["DJ"], 3), "", ui.ORANYE),
+              ("Mulai jenuh", "Belum jenuh" if tahun_jenuh is None else f"Tahun {tahun_jenuh}", "",
+               ui.HIJAU if tahun_jenuh is None else ui.MERAH, "DJ > 0,85"))
 
         if tahun_jenuh is None:
             st.success(f"Sampai tahun ke-{umur}, DJ tetap ≤ 0,85.")
@@ -484,20 +534,82 @@ with tab_proyeksi:
                            file_name="proyeksi_lalu_lintas.xlsx", mime=MIME_XLSX, key="dl_proyeksi")
 
 # ============================================================
-# TAB 4 - Perbandingan ruas
+# TAB 4 - Analisis lanjutan
+# ============================================================
+with tab_lanjut:
+    if "hasil" not in st.session_state:
+        belum_hitung()
+    else:
+        param = st.session_state["hasil"]["param"]
+        h = st.session_state["hasil"]["hasil"]
+        nama = st.session_state["hasil"]["nama"]
+        seksi(f"Analisis lanjutan · {nama}")
+        slot_rek = st.empty()  # rekomendasi, diisi setelah semua analisis selesai
+
+        seksi("Cadangan kapasitas", 1)
+        cad = cadangan(param, h)
+        if cad["persen"] is None:
+            st.info("Arus saat ini nol, jadi cadangan kapasitas tidak dihitung.")
+        else:
+            lebih = cad["selisih"] < 0
+            kartu(("Arus maksimum (DJ = 0,85)", fmt_id(cad["q_maks"]), "smp/jam", ui.BIRU),
+                  ("Arus saat ini", fmt_id(h["Q"]), "smp/jam", ui.ORANYE),
+                  ("Kelebihan arus" if lebih else "Cadangan", fmt_id(abs(cad["selisih"])), "smp/jam",
+                   ui.MERAH if lebih else ui.HIJAU, f"{'−' if cad['persen'] < 0 else '+'}{fmt_id(abs(cad['persen']), 1)}%"))
+            st.dataframe(pd.DataFrame({
+                "Jenis kendaraan": ["Kendaraan ringan (KR)", "Kendaraan berat (KB)", "Sepeda motor (SM)"],
+                "Saat ini (kend/jam)": [fmt_id(param[k]) for k in ("kr", "kb", "sm")],
+                "Maksimum (kend/jam)": [fmt_id(cad[k]) for k in ("kr", "kb", "sm")],
+            }), hide_index=True)
+            st.caption("Volume maksimum dihitung bila KR, KB, dan SM naik atau turun dengan perbandingan yang sama.")
+
+        seksi("Sensitivitas: variabel mana yang paling berpengaruh?", 2)
+        with st.container(border=True):
+            persen_s = st.slider("Besar perubahan volume dan lebar jalur (%)", 5, 30, 10, 5, key="sn_persen",
+                                 help="Tiap variabel diubah sendiri-sendiri, variabel lain tetap.")
+        sens, dj0 = c_sens(pj(param), persen_s)
+        with st.container(border=True):
+            tampilkan_grafik(grafik_sensitivitas(sens, dj0))
+        with st.expander("Tabel sensitivitas"):
+            st.dataframe(format_df(sens, {"DJ A": 3, "DJ B": 3, "Ayunan": 3}), hide_index=True)
+
+        seksi("Peta panas: lebar jalur dan volume", 3)
+        st.write("Setiap kotak adalah DJ untuk satu kombinasi lebar jalur dan volume. Warna mengikuti tingkat pelayanan; "
+                 "garis tebal memisahkan daerah yang memenuhi (DJ ≤ 0,85) dari yang tidak.")
+        grid = c_peta(pj(param))
+        with st.container(border=True):
+            tampilkan_grafik(grafik_peta_panas(grid, param, h))
+
+        w_min = c_lebar_min(pj(param))
+        slot_rek.markdown(ui.rekomendasi(rekomendasi(param, h, sens, w_min)), unsafe_allow_html=True)
+        st.download_button("⬇ Analisis lanjutan (Excel)",
+                           data=excel_bytes(Sensitivitas=sens,
+                                            PetaPanas=grid.rename_axis("Volume (x eksisting)").reset_index()),
+                           file_name="analisis_lanjutan.xlsx", mime=MIME_XLSX, key="dl_lanjut")
+
+# ============================================================
+# TAB 5 - Perbandingan ruas
 # ============================================================
 with tab_banding:
     seksi("Perbandingan beberapa ruas")
     daftar = st.session_state["daftar"]
     if not daftar:
-        st.info("Belum ada ruas tersimpan. Isi data di tab Kalkulator, lalu klik **Simpan ke perbandingan**. "
-                "Ulangi dengan nama ruas yang berbeda. Anda juga bisa memuat daftar dari file CSV di bawah.")
+        st.markdown(ui.kosong("🗂️", "Belum ada ruas tersimpan",
+                              "Isi data di tab Kalkulator, lalu klik Simpan ke perbandingan. Ulangi dengan nama "
+                              "ruas yang berbeda, atau muat daftar dari file CSV di bawah."), unsafe_allow_html=True)
     else:
         df_d = pd.DataFrame(daftar).drop(columns=["param"])
-        st.dataframe(format_df(df_d, {"Lebar (m)": 2, "C (smp/jam)": 0, "Q (smp/jam)": 0, "DJ": 3}),
+        df_d["Prioritas"] = df_d["DJ"].map(kategori_prioritas)
+        urut = st.checkbox("Urutkan dari DJ tertinggi (paling mendesak lebih dulu)", value=True, key="urut_dj")
+        df_tampil = df_d.sort_values("DJ", ascending=False) if urut else df_d
+        st.dataframe(styler_status(format_df(df_tampil, {"Lebar (m)": 2, "C (smp/jam)": 0, "Q (smp/jam)": 0, "DJ": 3})),
                      hide_index=True)
         n_tidak = int((df_d["DJ"] > BATAS_DJ).sum())
-        st.write(f"**{len(df_d)} ruas** dibandingkan; **{n_tidak}** ruas melewati batas DJ 0,85.")
+        kartu(("Ruas dibandingkan", len(df_d), "", ui.BIRU),
+              ("Memenuhi", len(df_d) - n_tidak, "", ui.HIJAU),
+              ("Tidak memenuhi", n_tidak, "", ui.MERAH))
+        st.markdown(ui.ringkasan_prioritas(df_d["Prioritas"].value_counts().to_dict()), unsafe_allow_html=True)
+        st.caption("Prioritas penanganan: " + " · ".join(f"{k} ({b})" for k, b in PRIORITAS) + ".")
         with st.container(border=True):
             tampilkan_grafik(grafik_perbandingan(df_d))
 
@@ -536,7 +648,7 @@ with tab_banding:
                     st.button("Gabungkan ke daftar", on_click=gabung_impor, args=(baris_impor,), key="btn_gabung")
 
 # ============================================================
-# TAB 5 - Jam puncak
+# TAB 6 - Jam puncak
 # ============================================================
 with tab_survei:
     seksi("Jam puncak dan PHF dari data survei")
@@ -564,11 +676,10 @@ with tab_survei:
         except ValueError as e:
             st.error(str(e))
         else:
-            s1, s2, s3, s4 = st.columns(4)
-            s1.metric("Jam puncak mulai", res["waktu_awal"])
-            s2.metric("Volume jam puncak", f"{fmt_id(res['total'])} kend/jam")
-            s3.metric("Volume 15 menit maks", f"{fmt_id(res['v15_maks'])} kend")
-            s4.metric("PHF", fmt_id(res["PHF"], 2))
+            kartu(("Jam puncak mulai", res["waktu_awal"], "", ui.BIRU),
+                  ("Volume jam puncak", fmt_id(res["total"]), "kend/jam", ui.ORANYE),
+                  ("Volume 15 menit maks", fmt_id(res["v15_maks"]), "kend", ui.BIRU),
+                  ("PHF", fmt_id(res["PHF"], 2), "", "#52514e"))
             st.caption("PHF = V jam puncak / (4 × V 15 menit maksimum). Makin mendekati 1, arus makin merata.")
             with st.container(border=True):
                 seksi("Komposisi jam puncak")
@@ -584,7 +695,7 @@ with tab_survei:
                 st.dataframe(format_df(res["tabel"], {"KR": 0, "KB": 0, "SM": 0, "Total": 0}), hide_index=True)
 
 # ============================================================
-# TAB 6 - Banyak ruas sekaligus
+# TAB 7 - Banyak ruas sekaligus
 # ============================================================
 with tab_batch:
     seksi("Hitung banyak ruas sekaligus")
@@ -619,7 +730,7 @@ with tab_batch:
             st.error("Kolom belum lengkap: " + ", ".join(kurang))
         else:
             hasil_batch = hitung_batch(data_b)
-            st.dataframe(hasil_batch, hide_index=True)
+            st.dataframe(styler_status(hasil_batch), hide_index=True)
             valid = hasil_batch[hasil_batch["DJ"].notna()]
             if len(valid) < len(hasil_batch):
                 st.warning(f"{len(hasil_batch) - len(valid)} baris gagal dihitung (lihat kolom Status).")
@@ -635,7 +746,7 @@ with tab_batch:
                           key="btn_tambah_batch")
 
 # ============================================================
-# TAB 7 - Teori
+# TAB 8 - Teori
 # ============================================================
 with tab_teori:
     seksi("Kapasitas jalan perkotaan")
@@ -660,11 +771,10 @@ with tab_teori:
     st.write("Faktor jam puncak dari survei per 15 menit:")
     st.latex(r"PHF = \dfrac{V_{jam\ puncak}}{4 \times V_{15\ maks}}")
 
+    st.write("Arus maksimum agar jalan masih memenuhi, dan cadangan kapasitasnya:")
+    st.latex(r"Q_{maks} = 0{,}85 \times C \qquad \Delta Q = Q_{maks} - Q")
     seksi("Tingkat pelayanan (LOS)")
-    batas_los = {"A": "≤ 0,20", "B": "0,21 - 0,44", "C": "0,45 - 0,74", "D": "0,75 - 0,84",
-                 "E": "0,85 - 1,00", "F": "> 1,00"}
-    st.markdown("| LOS | DJ | Kondisi arus |\n|---|---|---|\n" +
-                "\n".join(f"| {k} | {batas_los[k]} | {v} |" for k, v in DESKRIPSI_LOS.items()))
+    st.markdown(ui.legenda_los(DESKRIPSI_LOS), unsafe_allow_html=True)
 
     seksi("Cakupan dan keterbatasan")
     st.markdown(
