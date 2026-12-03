@@ -25,6 +25,8 @@ from analisis import (
     ubah_skenario,
 )
 from kapasitas import UKURAN_KOTA_OPSI, hitung_batch, hitung_kapasitas
+from rute import (analisis_rute, bandingkan_arah, baca_gpx, baca_rute, contoh_rute, jarak_haversine, kelas_landai,
+                  nama_arah, ringkas_rute, segmentasi, siapkan_rute, sudut_arah)
 from lanjutan import cadangan, kategori_prioritas, peta_panas, rekomendasi, sensitivitas
 
 KASUS = dict(tipe="2/2 TT", lebar_total=7, split=50, jenis_hs="bahu", kelas_hs="Sedang",
@@ -259,6 +261,88 @@ def test_tabel_prioritas_berwarna():
     df = pd.DataFrame({"Status": ["Memenuhi", "Tidak memenuhi"], "Prioritas": ["Aman", "Mendesak"]})
     html = styler_status(df).to_html()
     assert "#fdf0e6" not in html and "#e9f6e9" in html and "#fbeaea" in html
+
+
+# ---------- rute, arah, elevasi ----------
+def _lereng(persen, panjang=1000.0):
+    return siapkan_rute(pd.DataFrame({"jarak": [0.0, panjang], "elevasi": [100.0, 100.0 + persen / 100 * panjang]}))
+
+
+def test_geometri_rute():
+    assert abs(jarak_haversine(0, 0, 1, 0) - 111195) < 200     # 1 derajat lintang
+    assert abs(sudut_arah(0, 0, 1, 0) - 0) < 1e-6              # utara
+    assert abs(sudut_arah(0, 0, 0, 1) - 90) < 1e-6             # timur
+    assert [nama_arah(x) for x in (0, 45, 90, 225, 359)] == ["Utara", "Timur Laut", "Timur", "Barat Daya", "Utara"]
+    assert [kelas_landai(x) for x in (0, 3, 7, 12)] == ["Datar", "Landai", "Sedang", "Curam"]
+
+
+def test_baca_rute_gpx_dan_csv():
+    gpx = (b'<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>'
+           b'<trkpt lat="-7.0" lon="110.0"><ele>100</ele></trkpt><trkpt lat="-7.0" lon="110.01"><ele>110</ele></trkpt>'
+           b'<trkpt lat="-7.0" lon="110.02"><ele>125</ele></trkpt></trkseg></trk></gpx>')
+    r = siapkan_rute(baca_gpx(gpx))
+    assert len(r) == 3 and r["jarak"].iloc[-1] > 2000 and r["elevasi"].iloc[-1] == 125
+    csv = "jarak;elevasi\n0;100\n500;110\n1000;120\n".encode()
+    assert abs(baca_rute("x.csv", csv)["jarak"].iloc[-1] - 1000) < 1e-9
+    for buruk in (b'<!DOCTYPE x [<!ENTITY a "b">]><gpx/>', b"bukan xml"):
+        try:
+            baca_gpx(buruk)
+        except ValueError:
+            continue
+        raise AssertionError("GPX buruk tidak ditolak")
+    try:
+        siapkan_rute(pd.DataFrame({"jarak": [0, 1]}))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("kolom elevasi hilang tidak terdeteksi")
+
+
+def test_segmentasi_kelandaian():
+    seg = segmentasi(_lereng(5.0), interval=100, jendela=1)
+    assert len(seg) == 10 and abs(seg["Panjang (m)"].sum() - 1000) < 1e-9
+    assert (abs(seg["Kelandaian (%)"] - 5.0) < 1e-9).all()
+    datar = segmentasi(_lereng(0.0), interval=250)
+    assert (datar["Kelandaian (%)"].abs() < 1e-12).all()
+
+
+def test_dj_rute_dan_arah_dominan():
+    p = {**KASUS, "split": 70}
+    datar = analisis_rute(p, segmentasi(_lereng(0.0), 100), True)
+    assert abs(datar["DJ"] - hitung_kapasitas(**p)["DJ"]).max() < 1e-12      # tanpa tanjakan = DJ biasa
+    naik = segmentasi(_lereng(8.0), 100, 1)
+    ab, ba = analisis_rute(p, naik, True), analisis_rute(p, naik, False)
+    assert (ab["DJ"] > datar["DJ"]).all()                                    # tanjakan menaikkan DJ
+    assert (ab["DJ"] >= ba["DJ"] - 1e-12).all() and (ab["DJ"] > ba["DJ"]).any()  # dominan di tanjakan lebih buruk
+    turun = analisis_rute(p, segmentasi(_lereng(-8.0), 100, 1), True)        # A->B menurun = B->A yang menanjak
+    assert abs(turun["DJ"] - ba["DJ"]).max() < 1e-12
+    sama = analisis_rute({**KASUS, "split": 50}, naik, True)["DJ"]
+    assert abs(sama - analisis_rute({**KASUS, "split": 50}, naik, False)["DJ"]).max() < 1e-12
+    cmp = bandingkan_arah(p, naik)
+    assert list(cmp["Arah dominan"]) == ["A → B", "B → A"] and cmp.loc[0, "DJ maks"] > cmp.loc[1, "DJ maks"]
+
+
+def test_contoh_rute_dan_ringkasan():
+    seg = segmentasi(siapkan_rute(contoh_rute()), 100, 3)
+    assert (seg["Kelandaian (%)"] > 3).any() and (seg["Kelandaian (%)"] < -3).any()
+    rg = ringkas_rute(analisis_rute(KASUS, seg, True))
+    assert rg["nama_ab"] == "Timur Laut" and rg["kelokan"] >= 1.0
+    assert rg["naik_total"] > 80 and rg["turun_total"] > 50 and rg["g_maks_naik"] > 0 > rg["g_maks_turun"]
+    assert abs(rg["arah_ba"] - (rg["arah_ab"] + 180) % 360) < 1e-9
+
+
+def test_kompas_dan_grafik_rute():
+    import matplotlib.pyplot as plt
+    from tampilan import grafik_peta_rute, grafik_profil_rute
+    html = ui.kompas(45.0, "Timur Laut", 225.0, "Barat Daya")
+    assert "\n" not in html and "rotate(45.0deg)" in html and "Timur Laut" in html
+    assert "<script" not in ui.kompas(0.0, "<script>", 180.0, "x")
+    hasil = analisis_rute(KASUS, segmentasi(siapkan_rute(contoh_rute()), 100, 3), True)
+    for fig in (grafik_profil_rute(hasil), grafik_peta_rute(hasil, True), grafik_peta_rute(hasil, False)):
+        assert fig is not None
+        plt.close(fig)
+    tanpa = analisis_rute(KASUS, segmentasi(_lereng(4.0), 100), True)
+    assert grafik_peta_rute(tanpa) is None
 
 
 if __name__ == "__main__":
