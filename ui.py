@@ -99,7 +99,7 @@ section[data-testid="stSidebar"] .stButton>button{width:100%;justify-content:fle
  padding:12px 14px;color:#0b0b0b;box-shadow:0 1px 3px rgba(15,61,122,.06);transition:transform .15s ease,box-shadow .15s ease}
 .kj-card:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(15,61,122,.12)}
 .kj-card .l{font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#52514e}
-.kj-card .v{font-size:1.6rem;font-weight:760;line-height:1.25;margin-top:2px;font-variant-numeric:tabular-nums}
+.kj-card .v{font-size:1.6rem;font-weight:760;line-height:1.25;margin-top:2px}
 .kj-card .u{font-size:.8rem;color:#52514e;font-weight:500;margin-left:4px}
 .kj-card .sub{font-size:.76rem;color:#52514e;margin-top:2px}
 .kj-badge{display:flex;align-items:center;gap:12px;border-radius:14px;padding:12px 16px;margin:6px 0 14px 0;
@@ -156,14 +156,31 @@ section[data-testid="stSidebar"] .stButton>button{width:100%;justify-content:fle
 .kj-los{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px 0}
 .kj-los .r{display:flex;align-items:center;gap:10px;font-size:.84rem;color:#0b0b0b}
 .kj-los .c{flex:none;width:28px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.78rem}
-.kj-los .g{flex:none;min-width:84px;color:#3d3c39;font-variant-numeric:tabular-nums}
+.kj-los .g{flex:none;min-width:118px;color:#3d3c39;font-variant-numeric:tabular-nums}
 .kj-los .k{color:#52514e}
 .kj-foot{margin-top:28px;padding-top:12px;border-top:1px solid #e1e0d9;font-size:.78rem;color:#52514e;text-align:center}
+
+/* ---- cincin status ---- */
+.kj-status{display:flex;align-items:center;gap:16px;margin:6px 0 14px 0}
+.kj-status .kj-badge{flex:1;margin:0}
+.kj-ring{flex:none;position:relative;width:104px;height:104px;border-radius:50%}
+.kj-ring .in{position:absolute;inset:11px;border-radius:50%;background:#fff;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;color:#0b0b0b;line-height:1.1}
+.kj-ring .in b{font-size:1.25rem;font-variant-numeric:tabular-nums}
+.kj-ring .in span{font-size:.7rem;font-weight:700;letter-spacing:.05em;color:#52514e;text-transform:uppercase;margin-top:2px}
+/* ---- kartu rekomendasi dan label prioritas ---- */
+.kj-rek{background:#fff8ef;border:1px solid #f3d6b8;border-left:5px solid #eb6834;border-radius:14px;padding:12px 16px;
+ margin:6px 0 14px 0;color:#0b0b0b;font-size:.92rem}
+.kj-rek ul{margin:6px 0 0 0;padding-left:18px}.kj-rek li{margin:3px 0}
+.kj-prio{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:4px 0 10px 0}
+.kj-prio .p{border-radius:12px;padding:8px 12px;font-size:.8rem;border:1px solid}
+.kj-prio .p b{display:block;font-size:1.3rem;line-height:1.2}
+@media (max-width:640px){.kj-status{flex-direction:column;align-items:stretch}.kj-ring{align-self:center}}
 
 @media (max-width:640px){
 .kj-hero-in{padding:20px 18px;gap:12px}.kj-ikon{width:46px;height:46px;font-size:23px;border-radius:12px}
 .kj-hero .t{font-size:1.3rem}.kj-card .v{font-size:1.4rem}
-.kj-bar .it{padding-right:14px}.kj-pill{margin-left:0}
+.kj-bar .it{padding-right:10px;border-right:none}.kj-pill{margin-left:0}
 .kj-fak .r{grid-template-columns:1fr 56px;grid-template-areas:"n v" "b b";row-gap:4px;padding:6px 0}
 .kj-fak .r .n{grid-area:n}.kj-fak .r .bar{grid-area:b}.kj-fak .r b{grid-area:v}}
 </style>""")
@@ -234,6 +251,34 @@ masih di bawah batas kapasitas yang disyaratkan</span></span></div>""")
     return _satu_baris(f"""
 <div class="kj-badge no"><span class="i">✖</span><span>TIDAK MEMENUHI<br><span class="d">DJ {_id(dj, 3)} &gt; {_id(batas, 2)}:
 arus melewati batas kapasitas yang disyaratkan</span></span></div>""")
+
+
+def cincin(dj, los, batas=0.85):
+    """Cincin pemakaian kapasitas: terisi sebesar DJ (penuh pada DJ = 1,00); hijau bila memenuhi, merah bila tidak."""
+    warna = HIJAU if dj <= batas else MERAH
+    isi = min(max(dj, 0.0), 1.0) * 100
+    return _satu_baris(f"""
+<div class="kj-ring" style="background:conic-gradient({warna} 0 {isi:.1f}%,#e6e5df {isi:.1f}% 100%)">
+<div class="in"><b>{_id(dj, 2)}</b><span>DJ · LOS {escape(str(los))}</span></div></div>""")
+
+
+def panel_status(dj, los, batas=0.85):
+    """Cincin DJ di kiri dan lencana status di kanan, dalam satu baris."""
+    return f'<div class="kj-status">{cincin(dj, los, batas)}{lencana_status(dj, batas)}</div>'
+
+
+def rekomendasi(daftar_kalimat, judul="🧭 Rekomendasi"):
+    butir = "".join(f"<li>{escape(k)}</li>" for k in daftar_kalimat)
+    return f'<div class="kj-rek"><b>{escape(judul)}</b><ul>{butir}</ul></div>'
+
+
+def ringkasan_prioritas(jumlah):
+    """jumlah: dict kategori -> banyak ruas. Empat kotak berwarna menurut tingkat kemendesakan."""
+    gaya = {"Mendesak": ("#fbeaea", "#a82727", "#e5a3a3"), "Perlu perbaikan": ("#fdf0e6", "#9a4a12", "#f0c8a4"),
+            "Pantau": ("#fff8e1", "#7a5b00", "#ecd58a"), "Aman": ("#e9f6e9", "#006300", "#9fd49f")}
+    isi = "".join(f'<div class="p" style="background:{bg};color:{fg};border-color:{bd}"><b>{jumlah.get(k, 0)}</b>{k}</div>'
+                  for k, (bg, fg, bd) in gaya.items())
+    return f'<div class="kj-prio">{isi}</div>'
 
 
 def meter_dj(dj, batas=0.85):
