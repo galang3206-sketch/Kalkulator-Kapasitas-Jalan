@@ -358,6 +358,91 @@ def grafik_peta_panas(grid, param, h):
 
 
 # ------------------------------------------------------------
+# Rute: profil elevasi dan peta jalur
+# ------------------------------------------------------------
+def grafik_profil_rute(h):
+    """Atas: profil elevasi, tiap segmen diwarnai menurut status DJ. Bawah: DJ per segmen terhadap batas 0,85."""
+    import numpy as np
+
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+    z = np.concatenate([h["Elevasi awal (m)"].values, h["Elevasi akhir (m)"].values[-1:]])
+    dasar = z.min() - 0.15 * max(z.max() - z.min(), 1.0)
+    for _, r in h.iterrows():
+        warna = BIRU if r["DJ"] <= BATAS_DJ else ORANYE
+        a1.fill_between([r["Dari (km)"], r["Sampai (km)"]], [r["Elevasi awal (m)"], r["Elevasi akhir (m)"]], dasar,
+                        color=warna, alpha=0.55, linewidth=0, zorder=2)
+    x = np.concatenate([h["Dari (km)"].values, h["Sampai (km)"].values[-1:]])
+    a1.plot(x, z, color=TINTA, linewidth=1.4, zorder=3)
+    a1.set_ylim(dasar, z.max() + 0.12 * max(z.max() - z.min(), 1.0))
+    a1.set_ylabel("Elevasi (m)")
+    a1.set_title("Profil elevasi (warna = status DJ tiap segmen)")
+    imaks, imin = int(z.argmax()), int(z.argmin())
+    for i, teks in ((imaks, "tertinggi"), (imin, "terendah")):
+        rel = (x[i] - x[0]) / max(x[-1] - x[0], 1e-9)
+        ha = "left" if rel < 0.15 else "right" if rel > 0.85 else "center"
+        a1.annotate(f"{fmt_id(z[i], 0)} m ({teks})", (x[i], z[i]), xytext=(0, 9 if i == imaks else 6),
+                    textcoords="offset points", ha=ha, fontsize=8, color=TINTA_2, zorder=6,
+                    bbox=dict(facecolor=PERMUKAAN, edgecolor="none", pad=1.2, alpha=0.85))
+    a1.text(0.005, 0.03, "A", transform=a1.transAxes, fontweight="bold", ha="left", zorder=6)
+    a1.text(0.995, 0.03, "B", transform=a1.transAxes, fontweight="bold", ha="right", zorder=6)
+    a1.legend(handles=[Patch(color=BIRU, alpha=0.55, label="DJ ≤ 0,85"), Patch(color=ORANYE, alpha=0.55, label="DJ > 0,85")],
+              frameon=False, loc="upper right", fontsize=8)
+    _gaya(a1, "y")
+
+    tepi = np.concatenate([h["Dari (km)"].values, h["Sampai (km)"].values[-1:]])
+    a2.stairs(h["DJ"].values, tepi, color=BIRU, linewidth=1.8, zorder=3)
+    a2.fill_between(tepi[:-1], h["DJ"].values, BATAS_DJ, where=h["DJ"].values > BATAS_DJ, step="post",
+                    color=ORANYE, alpha=0.5, linewidth=0, zorder=2)
+    _garis_batas(a2, BATAS_DJ, "Batas DJ = 0,85", arah="h")
+    a2.set_ylim(0, max(1.0, float(h["DJ"].max()) * 1.12))
+    a2.set_ylabel("DJ")
+    a2.set_xlabel("Jarak dari A (km)")
+    a2.set_xlim(tepi[0], tepi[-1])
+    _gaya(a2, "y")
+    fig.tight_layout()
+    return fig
+
+
+def grafik_peta_rute(h, searah=True):
+    """Denah jalur (tanpa peta dasar): warna menurut status DJ, panah menunjukkan arah arus dominan. None bila tanpa koordinat."""
+    import numpy as np
+
+    if not h["lat0"].notna().all():
+        return None
+    fig, ax = plt.subplots(figsize=(7, 5.4))
+    for _, r in h.iterrows():
+        warna = BIRU if r["DJ"] <= BATAS_DJ else ORANYE
+        ax.plot([r["lon0"], r["lon1"]], [r["lat0"], r["lat1"]], color=warna, linewidth=3.2, solid_capstyle="round", zorder=3)
+    n = len(h)
+    for i in range(max(n // 6, 1) // 2, n, max(n // 6, 1)):
+        r = h.iloc[i]
+        p0, p1 = ((r["lon0"], r["lat0"]), (r["lon1"], r["lat1"]))
+        if not searah:
+            p0, p1 = p1, p0
+        ax.annotate("", xy=p1, xytext=p0, arrowprops=dict(arrowstyle="-|>", color=TINTA, lw=1.2, mutation_scale=14), zorder=5)
+    ax.plot(h["lon0"].iloc[0], h["lat0"].iloc[0], "o", color=TINTA, markersize=9, zorder=6)
+    ax.plot(h["lon1"].iloc[-1], h["lat1"].iloc[-1], "s", color=TINTA, markersize=9, zorder=6)
+    ax.annotate("A", (h["lon0"].iloc[0], h["lat0"].iloc[0]), xytext=(9, 9), textcoords="offset points", fontweight="bold", zorder=7,
+                bbox=dict(facecolor=PERMUKAAN, edgecolor="none", pad=1.2))
+    ax.annotate("B", (h["lon1"].iloc[-1], h["lat1"].iloc[-1]), xytext=(9, 9), textcoords="offset points", fontweight="bold",
+                zorder=7, bbox=dict(facecolor=PERMUKAAN, edgecolor="none", pad=1.2))
+    lat_tengah = float(np.nanmean(h["lat0"]))
+    ax.set_aspect(1.0 / max(np.cos(np.radians(lat_tengah)), 0.05))
+    ax.margins(0.12)
+    ax.annotate("U", xy=(0.07, 0.93), xytext=(0.07, 0.80), xycoords="axes fraction", ha="center", fontweight="bold",
+                arrowprops=dict(arrowstyle="-|>", color=TINTA, lw=1.5))
+    ax.ticklabel_format(useOffset=False, style="plain")
+    ax.set_xlabel("Bujur")
+    ax.set_ylabel("Lintang")
+    ax.set_title("Denah jalur (panah = arah arus dominan)")
+    ax.legend(handles=[Line2D([0], [0], color=BIRU, lw=3, label="DJ ≤ 0,85"), Line2D([0], [0], color=ORANYE, lw=3, label="DJ > 0,85")],
+              frameon=False, loc="lower right", fontsize=8)
+    _gaya(ax, "both")
+    fig.tight_layout()
+    return fig
+
+
+# ------------------------------------------------------------
 # Laporan PDF (3 halaman A4)
 # ------------------------------------------------------------
 _A4 = (8.27, 11.69)
