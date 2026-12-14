@@ -3,8 +3,12 @@
 Modul ini murni perhitungan (tanpa tampilan) sehingga mudah diuji.
 Nilai tabel harus dicocokkan dengan dokumen PKJI yang dipakai dosen.
 """
+import math
+
 import numpy as np
 import pandas as pd
+
+from berkas import samakan_kolom
 
 # ============================================================
 # SEL 2 - DATA TABEL PKJI (JALAN PERKOTAAN)
@@ -82,8 +86,12 @@ UKURAN_KOTA_OPSI = {
 }
 
 # EMP (ekivalensi mobil penumpang): KB = kendaraan berat, SM = sepeda motor
-# Batas arus total (kend/jam, dua arah) untuk berpindah ke emp "arus tinggi"
-EMP_BATAS_ARUS = {"2/2 TT": 1800, "4/2 TT": 3700, "4/2 T": 3600}
+# Batas arus (kend/jam) untuk berpindah ke emp "arus tinggi".
+# 2/2 TT dan 4/2 TT : arus TOTAL dua arah.
+# 4/2 T (terbagi)   : arus PER LAJUR (PKJI/MKJI: 1050 kend/jam/lajur untuk 4/2 T).
+# Cocokkan dengan tabel emp pada edisi PKJI yang dipakai.
+EMP_BATAS_ARUS = {"2/2 TT": 1800, "4/2 TT": 3700, "4/2 T": 1050}
+EMP_BATAS_PER_LAJUR = {"2/2 TT": False, "4/2 TT": False, "4/2 T": True}
 
 
 
@@ -135,8 +143,13 @@ def kelas_hambatan_samping(frekuensi_berbobot):
 
 
 def nilai_emp(tipe, arus_total_kend, lebar_total):
-    """Mengembalikan (emp_KB, emp_SM)."""
-    tinggi = arus_total_kend >= EMP_BATAS_ARUS[tipe]
+    """Mengembalikan (emp_KB, emp_SM).
+
+    arus_total_kend adalah arus dua arah (kend/jam). Untuk jalan terbagi, ambang dibandingkan
+    dengan arus per lajur (arus total dibagi jumlah lajur).
+    """
+    arus_ukur = arus_total_kend / TIPE_JALAN[tipe]["lajur"] if EMP_BATAS_PER_LAJUR[tipe] else arus_total_kend
+    tinggi = arus_ukur >= EMP_BATAS_ARUS[tipe]
     if tipe == "2/2 TT":
         emp_kb = 1.2 if tinggi else 1.3
         if lebar_total <= 6:
@@ -164,14 +177,27 @@ def hitung_kapasitas(tipe, lebar_total, split, jenis_hs, kelas_hs, lebar_hs,
     # ---- Validasi input ----
     if tipe not in TIPE_JALAN:
         raise ValueError("Tipe jalan tidak dikenal.")
+    angka = {"Lebar jalur": lebar_total, "Pemisahan arah": split, "Lebar bahu / jarak kereb": lebar_hs,
+             "Ukuran kota": ukuran_kota_juta, "KR": kr, "KB": kb, "SM": sm}
+    for nama, v in angka.items():
+        try:
+            ok = math.isfinite(float(v))
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            raise ValueError(f"{nama} harus berupa angka (bukan kosong, NaN, atau tak hingga).")
     if lebar_total <= 0:
         raise ValueError("Lebar jalur harus lebih dari 0.")
-    if not (50 <= max(split, 100 - split) <= 100) or not (0 <= split <= 100):
+    if not (0 <= split <= 100):
         raise ValueError("Pemisahan arah harus antara 0 dan 100 (%).")
     if lebar_hs < 0:
         raise ValueError("Lebar bahu / jarak kereb tidak boleh negatif.")
+    if ukuran_kota_juta < 0:
+        raise ValueError("Ukuran kota tidak boleh negatif.")
     if min(kr, kb, sm) < 0:
         raise ValueError("Volume kendaraan tidak boleh negatif.")
+    if jenis_hs not in ("bahu", "kereb"):
+        raise ValueError("Jenis tepi jalan harus 'bahu' atau 'kereb'.")
     if kelas_hs not in KELAS_HS:
         raise ValueError("Kelas hambatan samping tidak valid.")
 
@@ -234,23 +260,35 @@ KOLOM_BATCH = ["nama_ruas", "tipe", "lebar_total", "split", "jenis_hs", "kelas_h
                "lebar_hs", "ukuran_kota_juta", "KR", "KB", "SM"]
 
 
+def param_dari_baris(r):
+    """Ubah satu baris data 'banyak ruas' menjadi dict parameter hitung_kapasitas. Galat: ValueError."""
+    kosong = [k for k in KOLOM_BATCH if k not in r or pd.isna(r[k])]
+    if kosong:
+        raise ValueError("kolom kosong: " + ", ".join(kosong))
+    try:
+        return dict(tipe=str(r["tipe"]).strip().upper(), lebar_total=float(r["lebar_total"]), split=float(r["split"]),
+                    jenis_hs=str(r["jenis_hs"]).strip().lower(), kelas_hs=str(r["kelas_hs"]).strip().capitalize(),
+                    lebar_hs=float(r["lebar_hs"]), ukuran_kota_juta=float(r["ukuran_kota_juta"]),
+                    kr=float(r["KR"]), kb=float(r["KB"]), sm=float(r["SM"]))
+    except (TypeError, ValueError) as e:
+        raise ValueError("ada nilai yang bukan angka (gunakan titik atau koma sebagai desimal secara konsisten)") from e
+
+
 def hitung_batch(df):
     """Menghitung banyak ruas. Baris yang salah tidak menghentikan baris lain."""
+    df = samakan_kolom(df, KOLOM_BATCH)
     baris = []
     for _, r in df.iterrows():
+        nama = r.get("nama_ruas", "?")
         try:
-            if r[KOLOM_BATCH].isna().any():
-                raise ValueError("ada kolom yang kosong")
-            h = hitung_kapasitas(str(r["tipe"]).strip(), float(r["lebar_total"]), float(r["split"]),
-                                 str(r["jenis_hs"]).strip(), str(r["kelas_hs"]).strip(),
-                                 float(r["lebar_hs"]), float(r["ukuran_kota_juta"]),
-                                 float(r["KR"]), float(r["KB"]), float(r["SM"]))
-            baris.append({"Ruas": r["nama_ruas"], "Tipe": r["tipe"],
+            p = param_dari_baris(r)
+            h = hitung_kapasitas(**p)
+            baris.append({"Ruas": nama, "Tipe": p["tipe"],
                           "C (smp/jam)": round(h["C"]), "Q (smp/jam)": round(h["Q"]),
                           "DJ": round(h["DJ"], 3), "LOS": h["LOS"],
                           "Status": "Memenuhi" if h["DJ"] <= 0.85 else "Tidak memenuhi"})
         except Exception as e:
-            baris.append({"Ruas": r.get("nama_ruas", "?"), "Tipe": r.get("tipe", "?"),
+            baris.append({"Ruas": nama, "Tipe": r.get("tipe", "?"),
                           "C (smp/jam)": None, "Q (smp/jam)": None, "DJ": None,
                           "LOS": None, "Status": f"Galat: {e}"})
     return pd.DataFrame(baris)
