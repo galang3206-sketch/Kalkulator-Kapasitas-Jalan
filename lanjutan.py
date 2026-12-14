@@ -7,7 +7,7 @@ Semua perhitungan memakai hitung_kapasitas() dari kapasitas.py, jadi otomatis ik
 import numpy as np
 import pandas as pd
 
-from analisis import BATAS_DJ, rentang_lebar
+from analisis import BATAS_DJ, rentang_lebar, skala_maks
 from kapasitas import KELAS_HS, hitung_kapasitas
 
 # Urutan dari paling mendesak ke paling aman
@@ -36,10 +36,14 @@ def _dj(param):
 # Cadangan kapasitas dan volume maksimum
 # ------------------------------------------------------------
 def cadangan(param, h=None):
-    """Berapa arus lagi yang masih tertampung sebelum DJ mencapai batas (bernilai negatif bila sudah lewat)."""
+    """Berapa arus lagi yang masih tertampung sebelum DJ mencapai batas (bernilai negatif bila sudah lewat).
+
+    q_maks dan selisih dalam smp/jam; faktor, persen, kr, kb, sm dalam kend/jam bila ketiganya
+    naik atau turun dengan perbandingan sama.
+    """
     h = h or hitung_kapasitas(**param)
     q_maks = BATAS_DJ * h["C"]
-    faktor = q_maks / h["Q"] if h["Q"] > 0 else None
+    faktor = skala_maks(param) if h["Q"] > 0 else None  # eksak: emp berubah mendadak di ambang arus
     out = {"q_maks": q_maks, "selisih": q_maks - h["Q"], "faktor": faktor,
            "persen": (faktor - 1) * 100 if faktor is not None else None}
     for k in ("kr", "kb", "sm"):  # volume tiap jenis bila semuanya diskalakan sama
@@ -118,7 +122,7 @@ def rekomendasi(param, h, sens, w_min=None):
             out.append(f"Jalan masih memenuhi. Arus dapat naik sekitar {fi(cad['persen'])}% "
                        f"(hingga {fi(cad['q_maks'])} smp/jam) sebelum DJ mencapai 0,85.")
         if h["DJ"] > 0.74:
-            out.append("DJ sudah dekat batas (tingkat pelayanan D). Mulai rencanakan penanganan dan pantau volume.")
+            out.append(f"DJ sudah dekat batas (tingkat pelayanan {h['LOS']}). Mulai rencanakan penanganan dan pantau volume.")
     else:
         out.append(f"Arus melebihi batas sekitar {fi(-cad['persen'])}%. Perlu menurunkan arus "
                    f"atau menaikkan kapasitas.")
