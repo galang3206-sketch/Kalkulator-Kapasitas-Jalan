@@ -11,17 +11,19 @@ Berkas pendukung:
 import io
 import json
 
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
 import ui
+from berkas import baca_tabel, samakan_kolom
 from analisis import (
     BATAS_DJ,
+    BATAS_INPUT,
     CONTOH_KASUS,
     DEFAULT_INPUT,
     DESKRIPSI_LOS,
     KOLOM_SURVEI,
+    KUNCI_PARAM,
     baris_daftar,
     contoh_survei,
     daftar_dari_csv,
@@ -34,6 +36,7 @@ from analisis import (
     param_dari_batch,
     proyeksi,
     rentang_lebar,
+    sesuaikan_param,
     simpan_ke_daftar,
     skenario_perbaikan,
     ubah_skenario,
@@ -126,11 +129,17 @@ def muat_kasus():
     if berkas is None:
         return
     try:
+        if berkas.size > 1_000_000:
+            raise ValueError("file terlalu besar untuk file kasus")
         data = json.load(berkas)
         param = data["param"]
+        kurang = [k for k in KUNCI_PARAM if k not in param]
+        if kurang:
+            raise ValueError("kolom param hilang: " + ", ".join(kurang))
+        param, catatan = sesuaikan_param({k: param[k] for k in KUNCI_PARAM})
         hitung_kapasitas(**param)
         terapkan_input(input_dari_param(str(data.get("nama", "Kasus dimuat")), param))
-        st.toast("Kasus dimuat dari file")
+        st.toast("Kasus dimuat dari file" + (" (" + " ".join(catatan) + ")" if catatan else ""))
     except Exception as e:
         st.toast(f"File kasus tidak valid: {e}")
 
@@ -181,16 +190,16 @@ def kirim_survei(kr, kb, sm):
 
 
 def tambah_batch(data):
-    n = 0
+    n, gagal = 0, 0
     daftar = st.session_state["daftar"]
-    for _, r in data.iterrows():
+    for _, r in samakan_kolom(data, KOLOM_BATCH).iterrows():
         try:
             daftar = simpan_ke_daftar(daftar, baris_daftar(r["nama_ruas"], param_dari_batch(r)))
             n += 1
         except Exception:
-            continue
+            gagal += 1
     st.session_state["daftar"] = daftar
-    st.toast(f"{n} ruas ditambahkan ke daftar perbandingan")
+    st.toast(f"{n} ruas ditambahkan ke daftar perbandingan" + (f"; {gagal} baris dilewati karena tidak valid" if gagal else ""))
 
 
 # ------------------------------------------------------------
@@ -232,8 +241,7 @@ def c_peta(param_json):
 
 
 def tampilkan_grafik(fig):
-    st.pyplot(fig)
-    plt.close(fig)
+    st.pyplot(fig)  # Figure bukan dari pyplot: tidak ada status global yang perlu ditutup
 
 
 def excel_bytes(**lembar):
@@ -245,9 +253,32 @@ def excel_bytes(**lembar):
 
 
 def baca_berkas(berkas):
-    if berkas.name.lower().endswith("xlsx"):
-        return pd.read_excel(berkas)
-    return pd.read_csv(berkas)
+    """CSV (koma atau titik koma, desimal titik atau koma) maupun Excel. Galat berupa ValueError."""
+    return baca_tabel(berkas.name, berkas.getvalue())
+
+
+# download_button dengan data berupa fungsi (dibuat hanya saat diklik) tersedia di Streamlit yang lebih baru
+DOWNLOAD_MALAS = "callable" in (st.download_button.__doc__ or "")
+
+
+def siapkan_pdf(kunci):
+    st.session_state["pdf_kunci"] = kunci
+
+
+def tombol_pdf(identitas, nama, param):
+    """Laporan PDF dibuat hanya saat dibutuhkan, bukan setiap kali angka di kolom isian berubah."""
+    pjson = pj(param)
+    buat = lambda: c_pdf(identitas, nama, pjson)
+    if DOWNLOAD_MALAS:
+        st.download_button("⬇ Laporan (PDF)", data=buat, file_name="laporan_kapasitas_jalan.pdf",
+                           mime="application/pdf", key="dl_pdf")
+        return
+    kunci = pj([identitas, nama, param])
+    if st.session_state.get("pdf_kunci") == kunci:
+        st.download_button("⬇ Laporan (PDF)", data=buat(), file_name="laporan_kapasitas_jalan.pdf",
+                           mime="application/pdf", key="dl_pdf")
+    else:
+        st.button("📄 Siapkan laporan PDF", on_click=siapkan_pdf, args=(kunci,), key="btn_pdf")
 
 
 def seksi(teks, nomor=None):
@@ -321,20 +352,22 @@ with tab_hitung:
             st.text_input("Nama ruas / lokasi", key="in_nama")
             tipe = st.selectbox("Tipe jalan", list(TIPE_JALAN.keys()), key="in_tipe",
                                 format_func=lambda k: f"{k} · {TIPE_JALAN[k]['nama']}")
-            lebar = st.number_input("Lebar jalur efektif total (m)", min_value=0.1, max_value=40.0,
+            lebar = st.number_input("Lebar jalur efektif total (m)", min_value=BATAS_INPUT["lebar_total"][0],
+                                    max_value=BATAS_INPUT["lebar_total"][1],
                                     step=0.25, format="%.2f", key="in_lebar")
             _awal, _akhir = rentang_lebar(tipe)
             st.caption(f"Rentang tabel PKJI untuk {tipe}: {fmt_id(_awal, 1)} - {fmt_id(_akhir, 1)} m "
                        "(lebar total). Di luar rentang, nilai dibatasi pada ujung tabel.")
-            split = st.number_input("Arus pada arah terbesar (%)", min_value=50.0, max_value=100.0,
+            split = st.number_input("Arus pada arah terbesar (%)", min_value=BATAS_INPUT["split"][0],
+                                    max_value=BATAS_INPUT["split"][1],
                                     step=5.0, format="%.0f", key="in_split")
 
         with st.container(border=True):
             seksi("Tepi jalan dan lingkungan", 2)
             jenis = st.radio("Tepi jalan", ["bahu", "kereb"], horizontal=True, key="in_jenis",
                              format_func=lambda k: "Jalan berbahu" if k == "bahu" else "Jalan berkereb")
-            lebar_hs = st.number_input("Lebar bahu / jarak kereb ke penghalang (m)", min_value=0.0,
-                                       max_value=10.0, step=0.25, format="%.2f", key="in_lebar_hs")
+            lebar_hs = st.number_input("Lebar bahu / jarak kereb ke penghalang (m)", min_value=BATAS_INPUT["lebar_hs"][0],
+                                       max_value=BATAS_INPUT["lebar_hs"][1], step=0.25, format="%.2f", key="in_lebar_hs")
             kelas = st.selectbox("Kelas hambatan samping", KELAS_HS, key="in_kelas")
             with st.expander("Bantu tentukan kelas hambatan samping"):
                 st.number_input("Frekuensi berbobot kejadian per 200 m per jam", min_value=0.0,
@@ -398,8 +431,7 @@ with tab_hitung:
 
             a, b, k, c = st.columns(4)
             with a:
-                st.download_button("⬇ Laporan (PDF)", data=c_pdf(IDENTITAS, nama, pj(param)),
-                                   file_name="laporan_kapasitas_jalan.pdf", mime="application/pdf", key="dl_pdf")
+                tombol_pdf(IDENTITAS, nama, param)
             with b:
                 _in = pd.DataFrame([(k, str(v)) for k, v in param.items()], columns=["Input", "Nilai"])
                 st.download_button("⬇ Hasil (Excel)",
@@ -518,6 +550,9 @@ with tab_proyeksi:
         if kustom:
             df2, th2 = c_proyeksi(pj({**param, **kustom}), pj(laju), umur)
 
+        if (df_p["DJ"].diff().dropna() < -1e-9).any():
+            st.caption("Catatan: DJ bisa turun sesaat ketika arus melewati ambang emp pada tabel PKJI "
+                       "(emp KB dan SM lebih kecil di arus tinggi). Ini sifat tabel, bukan galat hitung.")
         akhir = df_p.iloc[-1]
         kartu(("DJ saat ini", fmt_id(df_p.iloc[0]["DJ"], 3), "", ui.BIRU),
               (f"DJ tahun ke-{umur}", fmt_id(akhir["DJ"], 3), "", ui.ORANYE),
@@ -895,7 +930,7 @@ with tab_survei:
     data_s = contoh_survei()
     if berkas_s is not None:
         try:
-            data_s = baca_berkas(berkas_s)
+            data_s = samakan_kolom(baca_berkas(berkas_s), KOLOM_SURVEI)
         except Exception as e:
             st.error(f"File tidak bisa dibaca: {e}")
             data_s = None
@@ -941,7 +976,8 @@ with tab_batch:
     ], columns=KOLOM_BATCH)
 
     st.caption("Isian yang valid: tipe = 2/2 TT, 4/2 TT, 4/2 T | jenis_hs = bahu atau kereb | "
-               "kelas_hs = " + ", ".join(KELAS_HS) + ". Gunakan titik sebagai pemisah desimal.")
+               "kelas_hs = " + ", ".join(KELAS_HS) + ". CSV dari Excel Indonesia (pemisah titik koma, "
+               "desimal koma) dikenali otomatis; nama kolom tidak peka huruf besar/kecil.")
     st.download_button("⬇ Template CSV", data=contoh.to_csv(index=False).encode("utf-8"),
                        file_name="template_banyak_ruas.csv", mime="text/csv", key="dl_tpl_batch")
 
@@ -949,7 +985,7 @@ with tab_batch:
     data_b = contoh
     if berkas is not None:
         try:
-            data_b = baca_berkas(berkas)
+            data_b = samakan_kolom(baca_berkas(berkas), KOLOM_BATCH)
         except Exception as e:
             st.error(f"File tidak bisa dibaca: {e}")
             data_b = None
@@ -1019,6 +1055,9 @@ with tab_teori:
         "- Pengali faktor lingkungan (tab Faktor lingkungan) adalah asumsi what-if yang bisa diubah, bukan nilai PKJI.\n"
         "- Jalan luar kota, jalan bebas hambatan, 6/2 T, dan jalan satu arah belum tercakup.\n"
         "- Nilai tabel pada `kapasitas.py` (C₀, faktor, emp, batas LOS) perlu dicocokkan dengan edisi PKJI yang dipakai.\n"
+        "- Ambang emp: 2/2 TT 1.800 kend/jam (total dua arah), 4/2 TT 3.700 kend/jam (total dua arah), 4/2 T 1.050 kend/jam per lajur. "
+        "Karena emp berubah mendadak di ambang, DJ tidak selalu naik/turun mulus terhadap volume.\n"
+        "- Syarat kinerja DJ ≤ 0,85 berada di dalam tingkat pelayanan E (0,85 - 1,00 pada legenda); DJ 0,84 - 0,85 tetap tergolong memenuhi.\n"
         "- Skenario dan proyeksi bersifat indikatif: volume dianggap tumbuh geometrik dan kapasitas tetap.\n"
         "- Hasil aplikasi ini untuk pembelajaran, bukan pengganti analisis perencanaan resmi."
     )
