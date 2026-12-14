@@ -15,11 +15,15 @@ import numpy as np
 import pandas as pd
 
 from kapasitas import (
+    EMP_BATAS_ARUS,
+    EMP_BATAS_PER_LAJUR,
     FC_LJ_TABEL,
     KELAS_HS,
     TIPE_JALAN,
     UKURAN_KOTA_OPSI,
     hitung_kapasitas,
+    nilai_emp,
+    param_dari_baris,
 )
 
 BATAS_DJ = 0.85
@@ -46,6 +50,36 @@ def _koma(x):
 def _idf(x, nd=3):
     """Angka biasa dengan koma desimal (untuk kalimat, bukan LaTeX)."""
     return f"{x:.{nd}f}".replace(".", ",")
+
+
+# ------------------------------------------------------------
+# Volume maksimum
+# ------------------------------------------------------------
+def skala_maks(param, target=BATAS_DJ):
+    """Pengali terbesar s agar KR, KB, SM dikali s masih memberi DJ <= target (None bila arus nol).
+
+    Dihitung eksak: emp berubah mendadak di ambang arus, jadi DJ tidak linear terhadap volume.
+    Rentang s dipecah di tiap ambang; di dalam satu rentang emp tetap sehingga Q = s x Q1 (linear).
+    """
+    arus = param["kr"] + param["kb"] + param["sm"]
+    if arus <= 0:
+        return None
+    h = hitung_kapasitas(**param)
+    tipe = param["tipe"]
+    ambang = EMP_BATAS_ARUS[tipe] * (TIPE_JALAN[tipe]["lajur"] if EMP_BATAS_PER_LAJUR[tipe] else 1)
+    s_ambang = ambang / arus                      # s yang membuat arus mencapai ambang emp
+    batas_rentang = [0.0, s_ambang, float("inf")] if s_ambang > 0 else [0.0, float("inf")]
+    terbaik = 0.0
+    for lo, hi in zip(batas_rentang[:-1], batas_rentang[1:]):
+        wakil = (lo + hi) / 2 if hi != float("inf") else lo + 1.0
+        kb, sm = nilai_emp(tipe, arus * wakil, param["lebar_total"])
+        q_per_s = param["kr"] + param["kb"] * kb + param["sm"] * sm
+        if q_per_s <= 0:
+            continue
+        calon = target * h["C"] / q_per_s
+        if calon >= lo:
+            terbaik = max(terbaik, min(calon, hi))
+    return terbaik
 
 
 # ------------------------------------------------------------
@@ -100,14 +134,14 @@ def interpretasi(param, h):
             kalimat.append(f"Bila hambatan samping dapat ditekan ke 'Sangat rendah' (penertiban parkir "
                            f"dan pedagang kaki lima), kapasitas naik sekitar {naik * 100:.0f}%.")
 
-    if h["Q"] > 0:
+    skala = skala_maks(param)
+    if h["Q"] > 0 and skala is not None:
         if ok:
-            cadangan = (BATAS_DJ * h["C"] / h["Q"] - 1) * 100
-            kalimat.append(f"Arus masih dapat bertambah sekitar {cadangan:.0f}% sebelum DJ mencapai "
+            kalimat.append(f"Arus masih dapat bertambah sekitar {(skala - 1) * 100:.0f}% sebelum DJ mencapai "
                            f"{_idf(BATAS_DJ, 2)}.")
         else:
             naik_c = (h["Q"] / BATAS_DJ / h["C"] - 1) * 100
-            turun_q = (1 - BATAS_DJ * h["C"] / h["Q"]) * 100
+            turun_q = (1 - skala) * 100
             kalimat.append(f"Agar DJ ≤ {_idf(BATAS_DJ, 2)}, kapasitas perlu naik sekitar {naik_c:.0f}% "
                            f"atau arus turun sekitar {turun_q:.0f}%. Lihat tab Skenario perbaikan.")
     return kalimat
@@ -314,8 +348,32 @@ def label_kota(juta):
     return min(UKURAN_KOTA_OPSI, key=lambda k: abs(UKURAN_KOTA_OPSI[k] - float(juta)))
 
 
+# Rentang yang diterima kolom isian di halaman (dipakai app.py dan sesuaikan_param)
+BATAS_INPUT = {"lebar_total": (0.1, 40.0), "split": (50.0, 100.0), "lebar_hs": (0.0, 10.0)}
+
+
+def sesuaikan_param(param):
+    """Sesuaikan param agar muat di kolom isian halaman. Mengembalikan (param_baru, daftar_catatan).
+
+    - split < 50 berarti arah terbesar adalah arah sebaliknya, jadi dipetakan ke 100 - split.
+    - lebar jalur dan lebar bahu dibatasi pada rentang isian; tiap perubahan dicatat.
+    """
+    p, catatan = dict(param), []
+    if p["split"] < 50.0:
+        p["split"] = 100.0 - p["split"]
+        catatan.append(f"Arus arah terbesar dibaca sebagai {p['split']:g}% (nilai asal kurang dari 50%).")
+    for k, nama in (("lebar_total", "Lebar jalur"), ("lebar_hs", "Lebar bahu / jarak kereb")):
+        lo, hi = BATAS_INPUT[k]
+        if not lo <= p[k] <= hi:
+            baru = min(max(float(p[k]), lo), hi)
+            catatan.append(f"{nama} {p[k]:g} m di luar rentang isian ({lo:g} - {hi:g} m); dipakai {baru:g} m.")
+            p[k] = baru
+    return p, catatan
+
+
 def input_dari_param(nama, param):
-    """Pemetaan param -> nilai widget input (semua angka bertipe float)."""
+    """Pemetaan param -> nilai widget input (semua angka bertipe float, sudah dalam rentang isian)."""
+    param, _ = sesuaikan_param(param)
     return {
         "in_nama": str(nama),
         "in_tipe": param["tipe"],
@@ -380,8 +438,5 @@ def daftar_dari_csv(df):
 
 
 def param_dari_batch(r):
-    """Ubah satu baris data 'banyak ruas' menjadi dict param."""
-    return dict(tipe=str(r["tipe"]).strip(), lebar_total=float(r["lebar_total"]), split=float(r["split"]),
-                jenis_hs=str(r["jenis_hs"]).strip(), kelas_hs=str(r["kelas_hs"]).strip(),
-                lebar_hs=float(r["lebar_hs"]), ukuran_kota_juta=float(r["ukuran_kota_juta"]),
-                kr=float(r["KR"]), kb=float(r["KB"]), sm=float(r["SM"]))
+    """Ubah satu baris data 'banyak ruas' menjadi dict param (ValueError bila baris tidak valid)."""
+    return param_dari_baris(r)
