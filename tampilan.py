@@ -3,6 +3,10 @@
 Gaya grafik: satu warna aksen (biru), abu-abu untuk konteks, garis batas
 putus-putus, nilai dilabeli langsung, dan latar terang agar terbaca di tema
 terang maupun gelap Streamlit.
+
+Semua grafik dibuat dengan matplotlib.figure.Figure (bukan pyplot) sehingga aman dipakai banyak sesi
+Streamlit sekaligus: pyplot menyimpan status global yang tidak aman antar-thread dan bocor memori
+bila figure lupa ditutup.
 """
 import datetime
 import io
@@ -11,10 +15,10 @@ import textwrap
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
+from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.patches import Patch, Rectangle  # noqa: E402
 
 from analisis import BATAS_DJ, NAMA_KUSTOM, interpretasi  # noqa: E402
 from kapasitas import KELAS_HS, hitung_kapasitas  # noqa: E402
@@ -31,7 +35,7 @@ SUMBU = "#c3c2b7"
 BIRU = "#2a78d6"      # seri 1
 ORANYE = "#eb6834"    # seri 2
 
-plt.rcParams.update({
+matplotlib.rcParams.update({
     "figure.facecolor": PERMUKAAN, "axes.facecolor": PERMUKAAN, "savefig.facecolor": PERMUKAAN,
     "text.color": TINTA, "axes.labelcolor": TINTA_2, "axes.edgecolor": SUMBU,
     "xtick.color": TINTA_2, "ytick.color": TINTA_2, "font.size": 9,
@@ -177,7 +181,8 @@ def _panel_hs(ax, h, param):
 
 
 def buat_grafik(h, param):
-    fig, ax = plt.subplots(1, 2, figsize=(11, 4.2))
+    fig = Figure(figsize=(11, 4.2))
+    ax = fig.subplots(1, 2)
     _panel_q_c(ax[0], h)
     _panel_hs(ax[1], h, param)
     fig.tight_layout()
@@ -189,7 +194,8 @@ def buat_grafik(h, param):
 # ------------------------------------------------------------
 def grafik_skenario(df):
     n = len(df)
-    fig, ax = plt.subplots(figsize=(9, 0.55 * n + 1.4))
+    fig = Figure(figsize=(9, 0.55 * n + 1.4))
+    ax = fig.subplots()
     nama = ["\n".join(textwrap.wrap(s, 38)) for s in df["Skenario"]]
     y = list(range(n))[::-1]
     warna = [REDUP if s == "Kondisi eksisting" else ORANYE if s == NAMA_KUSTOM else BIRU
@@ -222,7 +228,8 @@ def _tandai_jenuh(ax, df, tahun, warna, offset, ha):
 def grafik_proyeksi(df, tahun_jenuh, df2=None, tahun_jenuh2=None,
                     label1="Kondisi sekarang", label2=NAMA_KUSTOM):
     """DJ per tahun. df2 (opsional) = seri kedua, mis. setelah skenario perbaikan."""
-    fig, ax = plt.subplots(figsize=(9, 4.2))
+    fig = Figure(figsize=(9, 4.2))
+    ax = fig.subplots()
     ax.plot(df["Tahun ke-"], df["DJ"], color=BIRU, linewidth=2, zorder=3, label=label1)
     if df2 is not None:
         ax.plot(df2["Tahun ke-"], df2["DJ"], color=ORANYE, linewidth=2, zorder=3, label=label2)
@@ -246,7 +253,8 @@ def grafik_proyeksi(df, tahun_jenuh, df2=None, tahun_jenuh2=None,
 def grafik_perbandingan(df):
     d = df.sort_values("DJ", ascending=True).reset_index(drop=True)
     n = len(d)
-    fig, ax = plt.subplots(figsize=(9, 0.5 * n + 1.4))
+    fig = Figure(figsize=(9, 0.5 * n + 1.4))
+    ax = fig.subplots()
     ax.barh(range(n), d["DJ"], color=BIRU, height=0.55, zorder=3)
     for i, (dj, st_) in enumerate(zip(d["DJ"], d["Status"])):
         _label_nilai(ax, dj, i, f"{fmt_id(dj, 3)} ({st_.lower()})")
@@ -262,7 +270,8 @@ def grafik_perbandingan(df):
 
 def grafik_jam_puncak(res):
     d = res["tabel"]
-    fig, ax = plt.subplots(figsize=(9, 4))
+    fig = Figure(figsize=(9, 4))
+    ax = fig.subplots()
     warna = [BIRU if p else REDUP for p in d["Jam puncak"]]
     ax.bar(range(len(d)), d["Total"], color=warna, width=0.6, zorder=3)
     imaks = int(d["Total"].idxmax())
@@ -315,7 +324,8 @@ def _panel_sensitivitas(ax, df, dj0):
 
 
 def grafik_sensitivitas(df, dj0):
-    fig, ax = plt.subplots(figsize=(9, 0.62 * len(df) + 1.6))
+    fig = Figure(figsize=(9, 0.62 * len(df) + 1.6))
+    ax = fig.subplots()
     _panel_sensitivitas(ax, df, dj0)
     fig.tight_layout()
     return fig
@@ -330,7 +340,8 @@ def grafik_peta_panas(grid, param, h):
     batas = [0.0] + [s[1] for s in ui.SEGMEN_LOS[:-1]] + [max(float(np.nanmax(z)), 1.3) + 0.01]
     cmap = ListedColormap([s[2] for s in ui.SEGMEN_LOS])
     norm = BoundaryNorm(batas, cmap.N)
-    fig, ax = plt.subplots(figsize=(9, 0.5 * len(grid) + 2.2))
+    fig = Figure(figsize=(9, 0.5 * len(grid) + 2.2))
+    ax = fig.subplots()
     ax.imshow(z, cmap=cmap, norm=norm, aspect="auto", origin="lower")
     for i in range(z.shape[0]):
         for j in range(z.shape[1]):
@@ -352,7 +363,7 @@ def grafik_peta_panas(grid, param, h):
     if 1.0 in list(grid.index):
         i = list(grid.index).index(1.0)
         j = int(np.argmin(np.abs(np.array(grid.columns, dtype=float) - param["lebar_total"])))
-        ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.4, linestyle=":"))
+        ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.4, linestyle=":"))
     fig.tight_layout()
     return fig
 
@@ -364,7 +375,8 @@ def grafik_profil_rute(h):
     """Atas: profil elevasi, tiap segmen diwarnai menurut status DJ. Bawah: DJ per segmen terhadap batas 0,85."""
     import numpy as np
 
-    fig, (a1, a2) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+    fig = Figure(figsize=(9, 6))
+    a1, a2 = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     z = np.concatenate([h["Elevasi awal (m)"].values, h["Elevasi akhir (m)"].values[-1:]])
     dasar = z.min() - 0.15 * max(z.max() - z.min(), 1.0)
     for _, r in h.iterrows():
@@ -409,7 +421,8 @@ def grafik_peta_rute(h, searah=True):
 
     if not h["lat0"].notna().all():
         return None
-    fig, ax = plt.subplots(figsize=(7, 5.4))
+    fig = Figure(figsize=(7, 5.4))
+    ax = fig.subplots()
     for _, r in h.iterrows():
         warna = BIRU if r["DJ"] <= BATAS_DJ else ORANYE
         ax.plot([r["lon0"], r["lon1"]], [r["lat0"], r["lat1"]], color=warna, linewidth=3.2, solid_capstyle="round", zorder=3)
@@ -448,7 +461,8 @@ def grafik_peta_rute(h, searah=True):
 def grafik_dampak_faktor(df):
     """DJ bila tiap faktor berlaku sendiri-sendiri, dibanding kondisi dasar PKJI dan batas 0,85."""
     n = len(df)
-    fig, ax = plt.subplots(figsize=(9, 0.5 * n + 1.5))
+    fig = Figure(figsize=(9, 0.5 * n + 1.5))
+    ax = fig.subplots()
     y = list(range(n))[::-1]
     for yi, (_, r) in zip(y, df.iterrows()):
         warna = BIRU if r["DJ"] <= BATAS_DJ else ORANYE
@@ -475,14 +489,15 @@ def grafik_matriks_kondisi(grid):
     z = grid.values.astype(float)
     batas = [0.0] + [s[1] for s in ui.SEGMEN_LOS[:-1]] + [max(float(np.nanmax(z)), 1.3) + 0.01]
     cmap = ListedColormap([s[2] for s in ui.SEGMEN_LOS])
-    fig, ax = plt.subplots(figsize=(9, 0.62 * len(grid) + 1.9))
+    fig = Figure(figsize=(9, 0.62 * len(grid) + 1.9))
+    ax = fig.subplots()
     ax.imshow(z, cmap=cmap, norm=BoundaryNorm(batas, cmap.N), aspect="auto", origin="upper")
     for i in range(z.shape[0]):
         for j in range(z.shape[1]):
             seg = next(s for s in ui.SEGMEN_LOS if z[i, j] <= s[1] or s is ui.SEGMEN_LOS[-1])
             ax.text(j, i, fmt_id(z[i, j], 2), ha="center", va="center", fontsize=10, fontweight="bold", color=seg[3])
             if z[i, j] > BATAS_DJ:
-                ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.2))
+                ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, edgecolor=TINTA, linewidth=2.2))
     ax.set_xticks(range(grid.shape[1]))
     ax.set_xticklabels([textwrap.fill(str(c), 18) for c in grid.columns], fontsize=8.5)
     ax.set_yticks(range(grid.shape[0]))
@@ -531,7 +546,7 @@ def laporan_pdf(identitas, param, h, nama_ruas=""):
     ok = h["DJ"] <= BATAS_DJ
     with PdfPages(buf) as pdf:
         # ---------- Halaman 1: data, hasil, kesimpulan ----------
-        fig = plt.figure(figsize=_A4)
+        fig = Figure(figsize=_A4)
         ax = fig.add_axes([0.08, 0.04, 0.84, 0.92])
         ax.axis("off")
         ax.set_xlim(0, 1)
@@ -581,20 +596,18 @@ def laporan_pdf(identitas, param, h, nama_ruas=""):
                         "nilai tabel perlu dicocokkan dengan edisi PKJI yang berlaku.",
                 fontsize=7.5, color=REDUP, va="bottom")
         pdf.savefig(fig)
-        plt.close(fig)
 
         # ---------- Halaman 2: grafik ----------
-        fig = plt.figure(figsize=_A4)
+        fig = Figure(figsize=_A4)
         fig.text(0.08, 0.955, "D. Grafik", fontsize=10.5, fontweight="bold", va="top")
         _panel_q_c(fig.add_axes([0.14, 0.62, 0.78, 0.28]), h)
         _panel_hs(fig.add_axes([0.14, 0.17, 0.78, 0.30]), h, param)
         fig.text(0.08, 0.04, "Grafik atas membandingkan arus dan kapasitas; grafik bawah menunjukkan "
                              "sensitivitas kapasitas terhadap kelas hambatan samping.", fontsize=7.5, color=REDUP)
         pdf.savefig(fig)
-        plt.close(fig)
 
         # ---------- Halaman 3: cadangan kapasitas dan sensitivitas ----------
-        fig = plt.figure(figsize=_A4)
+        fig = Figure(figsize=_A4)
         fig.text(0.08, 0.955, "E. Cadangan kapasitas dan sensitivitas", fontsize=10.5, fontweight="bold", va="top")
         cad = cadangan(param, h)
         if cad["persen"] is None:
@@ -614,7 +627,6 @@ def laporan_pdf(identitas, param, h, nama_ruas=""):
                              "Batang lebih panjang berarti DJ lebih peka terhadap variabel itu.",
                  fontsize=7.5, color=REDUP)
         pdf.savefig(fig)
-        plt.close(fig)
     return buf.getvalue()
 
 
