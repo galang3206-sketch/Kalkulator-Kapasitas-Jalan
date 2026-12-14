@@ -8,6 +8,7 @@ import pandas as pd
 
 import ui
 from analisis import (
+    BATAS_INPUT,
     CONTOH_KASUS,
     DEFAULT_INPUT,
     NAMA_KUSTOM,
@@ -20,11 +21,14 @@ from analisis import (
     jam_puncak,
     lebar_minimum,
     proyeksi,
+    sesuaikan_param,
     simpan_ke_daftar,
+    skala_maks,
     skenario_perbaikan,
     ubah_skenario,
 )
-from kapasitas import UKURAN_KOTA_OPSI, hitung_batch, hitung_kapasitas
+from berkas import baca_tabel, samakan_kolom
+from kapasitas import UKURAN_KOTA_OPSI, hitung_batch, hitung_kapasitas, nilai_emp
 from rute import (analisis_rute, bandingkan_arah, baca_gpx, baca_rute, contoh_rute, jarak_haversine, kelas_landai,
                   nama_arah, ringkas_rute, segmentasi, siapkan_rute, sudut_arah)
 from faktor_lain import (dampak_per_faktor, faktor_baris, faktor_gabungan, faktor_ketinggian,
@@ -62,6 +66,92 @@ def test_batch_baris_salah_tidak_menghentikan_yang_lain():
     hasil = hitung_batch(df)
     assert hasil.loc[0, "Status"] in ("Memenuhi", "Tidak memenuhi")
     assert hasil.loc[1, "Status"].startswith("Galat")
+
+
+# ---------- validasi dan emp ----------
+def test_input_tidak_wajar_ditolak():
+    for salah in (dict(kr=float("nan")), dict(sm=float("inf")), dict(lebar_hs=float("nan")),
+                  dict(jenis_hs="parkir"), dict(ukuran_kota_juta=-1), dict(tipe="9/9 X")):
+        try:
+            hitung_kapasitas(**{**KASUS, **salah})
+        except ValueError:
+            continue
+        raise AssertionError(f"input tidak wajar lolos: {salah}")
+
+
+def test_emp_ambang_arus():
+    assert nilai_emp("2/2 TT", 1799, 7) == (1.3, 0.40) and nilai_emp("2/2 TT", 1800, 7) == (1.2, 0.25)
+    assert nilai_emp("2/2 TT", 1000, 6) == (1.3, 0.50) and nilai_emp("2/2 TT", 2000, 6) == (1.2, 0.35)
+    assert nilai_emp("4/2 TT", 3699, 14) == (1.3, 0.40) and nilai_emp("4/2 TT", 3700, 14) == (1.2, 0.25)
+    # 4/2 T: ambang 1050 kend/jam PER LAJUR, jadi 4200 kend/jam total (4 lajur)
+    assert nilai_emp("4/2 T", 4199, 14) == (1.3, 0.40) and nilai_emp("4/2 T", 4200, 14) == (1.2, 0.25)
+
+
+# ---------- penyesuaian input untuk widget ----------
+def test_sesuaikan_param_dan_input_dari_param_dalam_rentang():
+    liar = {**KASUS, "split": 40, "lebar_total": 55, "lebar_hs": 12}
+    p, catatan = sesuaikan_param(liar)
+    assert p["split"] == 60 and p["lebar_total"] == 40.0 and p["lebar_hs"] == 10.0 and len(catatan) == 3
+    nilai = input_dari_param("x", liar)
+    assert nilai["in_split"] == 60.0 and nilai["in_lebar"] == 40.0 and nilai["in_lebar_hs"] == 10.0
+    for k, kunci in (("lebar_total", "in_lebar"), ("split", "in_split"), ("lebar_hs", "in_lebar_hs")):
+        assert BATAS_INPUT[k][0] <= nilai[kunci] <= BATAS_INPUT[k][1]
+    p2, c2 = sesuaikan_param(KASUS)
+    assert c2 == [] and p2 == dict(KASUS)
+
+
+# ---------- volume maksimum eksak ----------
+def test_skala_maks_eksak_di_sekitar_ambang():
+    import numpy as np
+    for kr, kb, sm in ((600, 40, 1000), (300, 30, 1200), (900, 90, 1500), (50, 0, 100)):
+        p = {**KASUS, "kr": kr, "kb": kb, "sm": sm}
+        s = skala_maks(p)
+        di = lambda x: hitung_kapasitas(**{**p, **{k: p[k] * x for k in ("kr", "kb", "sm")}})["DJ"]
+        assert di(s * 0.9999) <= 0.85 + 1e-9
+        grid = np.linspace(0.01, max(6.0, s * 1.5), 4000)
+        layak = [x for x in grid if di(x) <= 0.85]
+        assert abs(max(layak) - s) <= (grid[1] - grid[0]) * 1.5
+    assert skala_maks({**KASUS, "kr": 0, "kb": 0, "sm": 0}) is None
+    c = cadangan({**KASUS, "kr": 400, "kb": 40, "sm": 1000})  # 1440 kend/jam, di bawah ambang 1800
+    assert c["faktor"] > 1.25  # naik 25% masih di bawah ambang; hitungan linear lama akan meleset di sini
+
+
+# ---------- pembaca CSV / Excel ----------
+def test_baca_tabel_format_indonesia_dan_nama_kolom():
+    csv_id = ("\ufeffNama_Ruas;Tipe;lebar_total;split;jenis_hs;kelas_hs;lebar_hs;ukuran_kota_juta;kr;kb;sm\n"
+              "Jl. A;2/2 tt;7,0;50;bahu;sedang;1,0;0,3;600;80;1200\n").encode("utf-8")
+    df = samakan_kolom(baca_tabel("data.csv", csv_id), ["nama_ruas", "tipe", "lebar_total", "split", "jenis_hs",
+                                                         "kelas_hs", "lebar_hs", "ukuran_kota_juta", "KR", "KB", "SM"])
+    assert df.loc[0, "lebar_total"] == 7.0 and df.loc[0, "ukuran_kota_juta"] == 0.3
+    hasil = hitung_batch(df)
+    assert hasil.loc[0, "Status"] in ("Memenuhi", "Tidak memenuhi"), hasil.loc[0, "Status"]
+    # koma sebagai pemisah kolom dengan titik desimal tetap benar
+    df2 = baca_tabel("x.csv", b"a,b\n1.5,2\n")
+    assert df2.loc[0, "a"] == 1.5
+    # Excel
+    import io
+    buf = io.BytesIO()
+    pd.DataFrame({"a": [1.5], "b": [2]}).to_excel(buf, index=False)
+    assert baca_tabel("x.xlsx", buf.getvalue()).loc[0, "a"] == 1.5
+    for buruk in (b"", b"a,b\n"):
+        try:
+            baca_tabel("x.csv", buruk)
+        except ValueError:
+            continue
+        raise AssertionError("berkas kosong tidak ditolak")
+    try:
+        baca_tabel("x.csv", b"a\n" + b"1\n" * (11 * 1024 * 1024 // 2))
+    except ValueError as e:
+        assert "terlalu besar" in str(e)
+    else:
+        raise AssertionError("berkas besar tidak ditolak")
+
+
+def test_batch_nilai_bukan_angka_dilaporkan():
+    df = pd.DataFrame([["A", "2/2 TT", "tujuh", 50, "bahu", "Sedang", 1.0, 0.3, 600, 80, 1200]],
+                      columns=["nama_ruas", "tipe", "lebar_total", "split", "jenis_hs", "kelas_hs",
+                               "lebar_hs", "ukuran_kota_juta", "KR", "KB", "SM"])
+    assert hitung_batch(df).loc[0, "Status"].startswith("Galat")
 
 
 # ---------- skenario, lebar minimum, proyeksi ----------
@@ -204,8 +294,15 @@ def test_sensitivitas():
     assert abs(dj0 - hitung_kapasitas(**KASUS)["DJ"]) < 1e-12
     assert {"Volume lalu lintas", "Lebar jalur", "Kelas hambatan samping"} <= set(df["Variabel"])
     assert df["Ayunan"].is_monotonic_decreasing
-    v = df[df["Variabel"] == "Volume lalu lintas"].iloc[0]  # DJ berbanding lurus dengan volume
-    assert abs(v["DJ A"] - dj0 * 0.9) < 1e-9 and abs(v["DJ B"] - dj0 * 1.1) < 1e-9
+    v = df[df["Variabel"] == "Volume lalu lintas"].iloc[0]
+    # DJ tidak selalu berbanding lurus dengan volume: emp berubah mendadak di ambang arus (KASUS = 1880 kend/jam
+    # berada tepat di atas ambang 1800, sehingga -10% jatuh ke emp yang lebih besar). Bandingkan dengan hitungan langsung.
+    langsung = lambda f: hitung_kapasitas(**{**KASUS, **{k: KASUS[k] * f for k in ("kr", "kb", "sm")}})["DJ"]
+    assert abs(v["DJ A"] - langsung(0.9)) < 1e-12 and abs(v["DJ B"] - langsung(1.1)) < 1e-12
+    rendah = {**KASUS, "kr": 300, "kb": 40, "sm": 600}  # jauh di bawah ambang: DJ berbanding lurus
+    df2, dj2 = sensitivitas(rendah)
+    v2 = df2[df2["Variabel"] == "Volume lalu lintas"].iloc[0]
+    assert abs(v2["DJ A"] - dj2 * 0.9) < 1e-9 and abs(v2["DJ B"] - dj2 * 1.1) < 1e-9
     hs = df[df["Variabel"] == "Kelas hambatan samping"].iloc[0]
     assert hs["DJ A"] <= dj0 <= hs["DJ B"]  # kelas lebih tinggi -> DJ naik (urutan KELAS_HS benar)
 
